@@ -3,7 +3,7 @@
 //! JSON only (`--format json`); every call has a timeout; API keys go to stdin and
 //! are never placed in argv, logs, or any file we write.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::os::unix::process::ExitStatusExt;
 use std::process::Stdio;
 use std::time::Duration;
@@ -104,8 +104,14 @@ impl Cli {
 
     /// One CLI invocation with timeout, JSON stdout, stderr capture, optional stdin.
     async fn run(&self, args: &[&str], stdin_data: Option<&str>) -> Result<String, CliError> {
-        let mut cmd = tokio::process::Command::new(&self.binary);
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let path_env = std::env::var("PATH").ok();
+        let bin = resolve_binary_with_home(&self.binary, path_env.as_deref(), home.as_deref());
+        let child_path = augmented_path(path_env.as_deref(), home.as_deref());
+
+        let mut cmd = tokio::process::Command::new(bin);
         cmd.args(args)
+            .env("PATH", child_path)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -340,4 +346,103 @@ mod tests {
         }
     }
 
+    #[test]
+    fn resolves_codexbar_from_local_bin_when_missing_from_path() {
+        let dir = std::env::temp_dir().join(format!(
+            "llm-watch-resolve-{}-{}",
+            std::process::id(),
+            fastrand::u64(..)
+        ));
+        let local_bin = dir.join(".local/bin");
+        std::fs::create_dir_all(&local_bin).unwrap();
+        let bin = local_bin.join("codexbar");
+        std::fs::write(&bin, "#!/bin/sh\n").unwrap();
+
+        let got = resolve_binary_with_home(
+            Path::new("codexbar"),
+            Some("/usr/bin:/bin"),
+            Some(&dir),
+        );
+        assert_eq!(got, bin);
+    }
+
+    #[test]
+    fn explicit_path_does_not_fallback() {
+        let got = resolve_binary_with_home(
+            Path::new("/nonexistent/codexbar"),
+            Some("/usr/bin:/bin"),
+            Some(Path::new("/tmp")),
+        );
+        assert_eq!(got, PathBuf::from("/nonexistent/codexbar"));
+    }
+
+    #[test]
+    fn augmented_path_adds_local_bin_without_duplicates() {
+        let home = Path::new("/home/testuser");
+        let got = augmented_path(Some("/usr/bin:/bin"), Some(home));
+        assert!(got.contains("/home/testuser/.local/bin"));
+        assert!(got.starts_with("/usr/bin:/bin:"));
+
+        let already = "/home/testuser/.local/bin:/usr/bin:/bin";
+        let dedup = augmented_path(Some(already), Some(home));
+        assert_eq!(
+            dedup.matches("/home/testuser/.local/bin").count(),
+            1,
+            "must not duplicate ~/.local/bin in {dedup}"
+        );
+    }
+}
+
+fn resolve_binary_with_home(
+    configured: &Path,
+    path_env: Option<&str>,
+    home: Option<&Path>,
+) -> PathBuf {
+    if configured.parent().is_some_and(|p| !p.as_os_str().is_empty()) {
+        return configured.to_path_buf();
+    }
+    if let Some(p) = path_env {
+        for dir in std::env::split_paths(p) {
+            let cand = dir.join(configured);
+            if cand.is_file() {
+                return cand;
+            }
+        }
+    }
+    let mut fallbacks: Vec<PathBuf> = Vec::new();
+    if let Some(h) = home {
+        fallbacks.push(h.join(".local/bin").join(configured));
+        fallbacks.push(h.join(".local/lib/codexbar-cli").join(configured));
+    }
+    fallbacks.push(Path::new("/home/linuxbrew/.linuxbrew/bin").join(configured));
+    fallbacks.push(Path::new("/usr/local/bin").join(configured));
+    for cand in fallbacks {
+        if cand.is_file() {
+            return cand;
+        }
+    }
+    configured.to_path_buf()
+}
+
+fn augmented_path(current_path: Option<&str>, home: Option<&Path>) -> String {
+    let mut entries: Vec<PathBuf> = current_path
+        .map(|s| std::env::split_paths(s).filter(|p| !p.as_os_str().is_empty()).collect())
+        .unwrap_or_default();
+    let mut extras: Vec<PathBuf> = Vec::new();
+    if let Some(h) = home {
+        extras.push(h.join(".local/bin"));
+        extras.push(h.join(".cargo/bin"));
+    }
+    extras.push(PathBuf::from("/home/linuxbrew/.linuxbrew/bin"));
+    extras.push(PathBuf::from("/usr/local/bin"));
+    for extra in extras {
+        if !entries.iter().any(|e| e == &extra) {
+            entries.push(extra);
+        }
+    }
+    entries
+        .iter()
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect::<Vec<_>>()
+        .join(":")
 }

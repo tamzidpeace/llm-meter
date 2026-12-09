@@ -2,6 +2,11 @@
 
 All notable changes to **LLM Watch** (formerly **LLM Meter**) are documented in this file.
 
+## [v0.2.0-beta.3] - 2026-12-09
+
+### Fixed
+- **GNOME App Grid `PATH` Resolution** (`src/cli.rs`): automatically fall back to `~/.local/bin/codexbar`, `~/.local/lib/codexbar-cli/codexbar`, `/home/linuxbrew/.linuxbrew/bin/codexbar`, and `/usr/local/bin/codexbar` when `codexbar` is not on the desktop launcher `PATH`, and augment child `PATH` so `codexbar` can also find `~/.local/bin/agy`, `claude`, and `gemini`.
+
 ## [v0.2.0-beta.2] - 2026-12-09
 
 ### Changed
