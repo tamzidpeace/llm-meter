@@ -30,6 +30,7 @@ install -Dm755 llm-meter ~/.local/bin/llm-meter
 install -Dm644 data/llm-meter.svg ~/.local/share/icons/hicolor/scalable/apps/llm-meter.svg
 mkdir -p ~/.local/share/applications
 sed "s|@EXEC@|$HOME/.local/bin/llm-meter|g" data/llm-meter.desktop.in > ~/.local/share/applications/llm-meter.desktop
+gtk-update-icon-cache -f -t ~/.local/share/icons/hicolor 2>/dev/null || true
 update-desktop-database ~/.local/share/applications 2>/dev/null || true
 ```
 

@@ -21,10 +21,11 @@ echo "==> Installing binary to $BIN_DIR/llm-meter"
 install -D target/release/llm-meter "$BIN_DIR/llm-meter"
 
 echo "==> Installing icon + launcher"
-install -D data/llm-meter.svg "$ICON_DIR/llm-meter.svg"
+install -Dm644 data/llm-meter.svg "$ICON_DIR/llm-meter.svg"
 mkdir -p "$APP_DIR"
 sed "s|@EXEC@|$BIN_DIR/llm-meter|g" data/llm-meter.desktop.in > "$APP_DIR/llm-meter.desktop"
 
+command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -f -t "$HOME/.local/share/icons/hicolor" || true
 command -v update-desktop-database >/dev/null && update-desktop-database "$APP_DIR" || true
 
 command -v codexbar >/dev/null || {

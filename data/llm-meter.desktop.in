@@ -8,4 +8,5 @@ Icon=llm-meter
 Terminal=false
 Categories=Development;Monitor;
 Keywords=ai;llm;quota;usage;tokens;codexbar;
+StartupWMClass=io.github.tamzidpeace.LLMMeter
 X-GNOME-UsesNotifications=false

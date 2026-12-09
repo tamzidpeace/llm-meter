@@ -99,6 +99,7 @@ pub fn build(app: &adw::Application) -> OverlayWindowParts {
         .content(&shell)
         .build();
     window.set_application(Some(app));
+    window.set_icon_name(Some("llm-meter"));
 
     // Tray-resident behavior: closing keeps badge + pollers alive.
     window.connect_close_request(|window| {
