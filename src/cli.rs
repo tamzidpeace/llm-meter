@@ -3,7 +3,7 @@
 //! JSON only (`--format json`); every call has a timeout; API keys go to stdin and
 //! are never placed in argv, logs, or any file we write.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Stdio;
 use std::time::Duration;
 
