@@ -68,6 +68,37 @@ impl ProviderSnapshot {
 
     /// Min "% left" over every live window of non-errored entries; None when
     /// this provider has nothing live (error or empty).
+    /// Tightest window as (left%, used%) — tray badge payload.
+    pub fn tightest(&self) -> Option<(u8, f64)> {
+        if self.usage_error.is_some() {
+            return None;
+        }
+        let mut best: Option<(u8, f64)> = None;
+        for entry in &self.entries {
+            if entry.has_error() {
+                continue;
+            }
+            let Some(usage) = &entry.usage else {
+                continue;
+            };
+            let windows = [
+                usage.primary.as_ref(),
+                usage.secondary.as_ref(),
+                usage.tertiary.as_ref(),
+            ]
+            .into_iter()
+            .flatten()
+            .chain(usage.extra_rate_windows.iter().map(|w| &w.window));
+            for w in windows {
+                let left = remaining_percent(w);
+                if best.is_none() || left < best.unwrap().0 {
+                    best = Some((left, w.used_percent));
+                }
+            }
+        }
+        best
+    }
+
     pub fn tightest_left(&self) -> Option<u8> {
         if self.usage_error.is_some() {
             return None;
@@ -153,6 +184,14 @@ impl Store {
             .min()
     }
 
+    /// Store-wide tightest window (left%, used%).
+    pub fn tightest(&self) -> Option<(u8, f64)> {
+        self.providers
+            .values()
+            .filter_map(|s| s.tightest())
+            .min_by_key(|(left, _)| *left)
+    }
+
     pub fn save_cache(&self, path: &Path) -> std::io::Result<()> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
@@ -216,6 +255,9 @@ mod tests {
         // Windows remaining: gemini-5h 97, gemini-weekly 94, 3p-5h 100, 3p-weekly 98.
         // Tightest = lowest remaining = 94 (gemini weekly, 6.24% used).
         assert_eq!(store.tightest_left(), Some(94));
+        let (left, used) = store.tightest().expect("tightest present");
+        assert_eq!(left, 94);
+        assert!((used - 6.239384412765503).abs() < 1e-6, "used = {used}");
     }
 
     #[test]

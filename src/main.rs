@@ -9,6 +9,7 @@ mod models;
 mod poller;
 mod settings;
 mod state;
+mod tray;
 mod ui;
 
 use std::cell::RefCell;
@@ -23,8 +24,23 @@ use gtk::glib;
 use gtk::prelude::*;
 use libadwaita as adw;
 
+use ksni::TrayMethods;
 use poller::{PollerCfg, RefreshReq, StoreEvent};
 use state::Store;
+use tray::{TrayCmd, TrayService};
+
+struct DrainCtx {
+    ui: Rc<RefCell<Option<ui::Ui>>>,
+    store: Rc<RefCell<Store>>,
+    cfg: Rc<RefCell<config::Config>>,
+    ev_rx: std::sync::mpsc::Receiver<StoreEvent>,
+    notice_rx: std::sync::mpsc::Receiver<String>,
+    tray_rx: std::sync::mpsc::Receiver<TrayCmd>,
+    cache: PathBuf,
+    req_tx: tokio::sync::mpsc::UnboundedSender<RefreshReq>,
+    tray_upd_tx: tokio::sync::mpsc::UnboundedSender<(Option<u8>, Option<f64>)>,
+    app: adw::Application,
+}
 
 fn main() -> glib::ExitCode {
     tracing_subscriber::fmt()
@@ -66,10 +82,9 @@ fn main() -> glib::ExitCode {
 
         let fake = std::env::args().any(|a| a == "--fake-data");
         let zai_notify = Arc::new(tokio::sync::Notify::new());
+        let mut zai_for_settings = zai_notify.clone();
 
-        if fake {
-            seed_fake_data(&ev_tx);
-        } else {
+        if !fake {
             let refreshes: BTreeMap<String, Arc<tokio::sync::Notify>> = cfg
                 .borrow()
                 .providers
@@ -78,7 +93,7 @@ fn main() -> glib::ExitCode {
                 .map(|p| (p.clone(), Arc::new(tokio::sync::Notify::new())))
                 .collect();
             // Settings' z.ai save triggers the same notify the poller waits on.
-            let zai_for_settings = refreshes.get("zai").cloned().unwrap_or(zai_notify);
+            zai_for_settings = refreshes.get("zai").cloned().unwrap_or(zai_notify);
 
             // First run: enable providers in codexbar config so aggregated
             // calls / `serve` behave (design doc ground truth).
@@ -101,60 +116,94 @@ fn main() -> glib::ExitCode {
             };
             let providers_enabled = cfg.borrow().providers.enabled.clone();
             poller::bootstrap(&rt, cli.clone(), &providers_enabled, poller_cfg, refreshes, req_rx, ev_tx);
-
-            let settings_env = crate::settings::SettingsEnv {
-                config: Rc::clone(&cfg),
-                cli,
-                handle: rt.handle().clone(),
-                req_tx: req_tx_settings,
-                zai_refresh: zai_for_settings,
-                notice_tx: notice_tx.clone(),
-                config_path: config_path(),
-                autostart_dir: home_dir().join(".config/autostart"),
-            };
-            let ui = Rc::new(RefCell::new(Some(ui::Ui::new(app, &cfg.borrow(), Some(settings_env)))));
-            show_and_drain(&ui, &store, &cfg, ev_rx, notice_rx, &cache_path());
-            std::mem::forget((req_tx, rt));
-            return;
+        } else {
+            seed_fake_data(&ev_tx);
         }
 
-        // Fake-data mode still gets a Settings tab (default zai notify).
         let settings_env = crate::settings::SettingsEnv {
             config: Rc::clone(&cfg),
             cli,
             handle: rt.handle().clone(),
             req_tx: req_tx_settings,
-            zai_refresh: zai_notify,
+            zai_refresh: zai_for_settings,
             notice_tx: notice_tx.clone(),
             config_path: config_path(),
             autostart_dir: home_dir().join(".config/autostart"),
         };
         let ui = Rc::new(RefCell::new(Some(ui::Ui::new(app, &cfg.borrow(), Some(settings_env)))));
-        show_and_drain(&ui, &store, &cfg, ev_rx, notice_rx, &cache_path());
+
+        // Tray: service spawns inside tokio; updates flow through a channel so
+        // the ksni Handle never needs to cross threads.
+        let (tray_tx, tray_rx) = std::sync::mpsc::channel::<TrayCmd>();
+        let (tray_upd_tx, mut tray_upd_rx) =
+            tokio::sync::mpsc::unbounded_channel::<(Option<u8>, Option<f64>)>();
+        {
+            let tray_tx = tray_tx.clone();
+            rt.spawn(async move {
+                let service = TrayService {
+                    cmd_tx: tray_tx,
+                    left: None,
+                    used_of_tightest: None,
+                };
+                match service.spawn().await {
+                    Ok(handle) => {
+                        while let Some((left, used)) = tray_upd_rx.recv().await {
+                            let _ = handle
+                                .update(move |s: &mut TrayService| {
+                                    s.left = left;
+                                    s.used_of_tightest = used;
+                                })
+                                .await;
+                        }
+                    }
+                    Err(e) => {
+                        tracing::warn!(error = %e, "tray unavailable — window remains usable");
+                    }
+                }
+            });
+        }
+
+        let ctx = DrainCtx {
+            ui,
+            store,
+            cfg,
+            ev_rx,
+            notice_rx,
+            tray_rx,
+            cache: cache_path(),
+            req_tx: req_tx.clone(),
+            tray_upd_tx,
+            app: app.clone(),
+        };
+        show_and_drain(ctx);
+
+        // Long-lived handles live for the process lifetime (v0.1: no graceful
+        // shutdown machinery — quitting ends everything).
         std::mem::forget((req_tx, rt));
     });
 
     app.run()
 }
 
-fn show_and_drain(
-    ui: &Rc<RefCell<Option<ui::Ui>>>,
-    store: &Rc<RefCell<Store>>,
-    cfg: &Rc<RefCell<config::Config>>,
-    ev_rx: std::sync::mpsc::Receiver<StoreEvent>,
-    notice_rx: std::sync::mpsc::Receiver<String>,
-    cache_path: &std::path::Path,
-) {
+fn show_and_drain(ctx: DrainCtx) {
+    let DrainCtx {
+        ui,
+        store,
+        cfg,
+        ev_rx,
+        notice_rx,
+        tray_rx,
+        cache,
+        req_tx,
+        tray_upd_tx,
+        app,
+    } = ctx;
+
     if let Some(u) = ui.borrow().as_ref() {
         u.show();
     }
 
-    let ui = Rc::clone(ui);
-    let store = Rc::clone(store);
-    let cfg = Rc::clone(cfg);
-    let cache_ui = cache_path.to_path_buf();
-
-    // UI-thread drain: apply events + notices, sync pages, save cache.
+    // UI-thread drain: apply events + notices + tray commands, sync, cache.
     glib::timeout_add_local(Duration::from_millis(100), move || {
         let mut batch = false;
         loop {
@@ -193,6 +242,22 @@ fn show_and_drain(
                 Err(_) => break,
             }
         }
+        loop {
+            match tray_rx.try_recv() {
+                Ok(TrayCmd::Open) => {
+                    if let Some(u) = ui.borrow().as_ref() {
+                        u.show();
+                    }
+                }
+                Ok(TrayCmd::RefreshAll) => {
+                    let _ = req_tx.send(RefreshReq { provider: None });
+                }
+                Ok(TrayCmd::Quit) => {
+                    app.quit();
+                }
+                Err(_) => break,
+            }
+        }
         if batch {
             let now = chrono::Utc::now();
             {
@@ -202,9 +267,10 @@ fn show_and_drain(
                 if let Some(u) = u_ref.as_mut() {
                     u.sync(&s_ref, now, &c_ref);
                 }
+                let _ = tray_upd_tx.send(s_ref.tightest().map(|(l, u)| (Some(l), Some(u))).unwrap_or((None, None)));
             }
             let s_ref = store.borrow();
-            if let Err(e) = s_ref.save_cache(&cache_ui) {
+            if let Err(e) = s_ref.save_cache(&cache) {
                 tracing::warn!(error = %e, "cache save failed");
             }
         }
