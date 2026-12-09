@@ -7,6 +7,7 @@ mod config;
 mod fmt;
 mod models;
 mod poller;
+mod settings;
 mod state;
 mod ui;
 
@@ -42,14 +43,15 @@ fn main() -> glib::ExitCode {
 
     app.connect_activate(|app| {
         let config_existed = config_path().exists();
-        let cfg = config::Config::load(&config_path());
+        let cfg = Rc::new(RefCell::new(config::Config::load(&config_path())));
 
         // Load last-good state; aged snapshots render with stale markers.
         let store = Rc::new(RefCell::new(Store::load_cache(&cache_path())));
 
         let (ev_tx, ev_rx) = std::sync::mpsc::channel::<StoreEvent>();
+        let (notice_tx, notice_rx) = std::sync::mpsc::channel::<String>();
         let (req_tx, req_rx) = tokio::sync::mpsc::unbounded_channel::<RefreshReq>();
-        let req_tx = Rc::new(req_tx);
+        let req_tx_settings = req_tx.clone();
 
         let rt = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
@@ -58,25 +60,30 @@ fn main() -> glib::ExitCode {
             .expect("tokio runtime");
 
         let cli = cli::Cli {
-            binary: PathBuf::from(&cfg.general.codexbar_path),
+            binary: PathBuf::from(&cfg.borrow().general.codexbar_path),
             timeout: Duration::from_secs(20),
         };
 
         let fake = std::env::args().any(|a| a == "--fake-data");
+        let zai_notify = Arc::new(tokio::sync::Notify::new());
+
         if fake {
             seed_fake_data(&ev_tx);
         } else {
             let refreshes: BTreeMap<String, Arc<tokio::sync::Notify>> = cfg
+                .borrow()
                 .providers
                 .enabled
                 .iter()
                 .map(|p| (p.clone(), Arc::new(tokio::sync::Notify::new())))
                 .collect();
+            // Settings' z.ai save triggers the same notify the poller waits on.
+            let zai_for_settings = refreshes.get("zai").cloned().unwrap_or(zai_notify);
 
             // First run: enable providers in codexbar config so aggregated
             // calls / `serve` behave (design doc ground truth).
             if !config_existed {
-                for p in &cfg.providers.enabled {
+                for p in &cfg.borrow().providers.enabled {
                     let cli = cli.clone();
                     let p = p.clone();
                     rt.spawn(async move {
@@ -88,69 +95,121 @@ fn main() -> glib::ExitCode {
             }
 
             let poller_cfg = PollerCfg {
-                usage_interval: Duration::from_secs(cfg.general.usage_interval_secs),
-                cost_interval: Duration::from_secs(cfg.general.cost_interval_secs),
+                usage_interval: Duration::from_secs(cfg.borrow().general.usage_interval_secs),
+                cost_interval: Duration::from_secs(cfg.borrow().general.cost_interval_secs),
                 jitter: Duration::from_secs(5),
             };
-            poller::bootstrap(&rt, cli, &cfg.providers.enabled, poller_cfg, refreshes, req_rx, ev_tx);
+            let providers_enabled = cfg.borrow().providers.enabled.clone();
+            poller::bootstrap(&rt, cli.clone(), &providers_enabled, poller_cfg, refreshes, req_rx, ev_tx);
+
+            let settings_env = crate::settings::SettingsEnv {
+                config: Rc::clone(&cfg),
+                cli,
+                handle: rt.handle().clone(),
+                req_tx: req_tx_settings,
+                zai_refresh: zai_for_settings,
+                notice_tx: notice_tx.clone(),
+                config_path: config_path(),
+                autostart_dir: home_dir().join(".config/autostart"),
+            };
+            let ui = Rc::new(RefCell::new(Some(ui::Ui::new(app, &cfg.borrow(), Some(settings_env)))));
+            show_and_drain(&ui, &store, &cfg, ev_rx, notice_rx, &cache_path());
+            std::mem::forget((req_tx, rt));
+            return;
         }
 
-        let ui = Rc::new(RefCell::new(Some(ui::Ui::new(app, &cfg))));
-        if let Some(u) = ui.borrow().as_ref() {
-            u.show();
-        }
-
-        // UI-thread drain: apply events to the store, sync pages, save cache.
-        let store_ui = Rc::clone(&store);
-        let ui_ui = Rc::clone(&ui);
-        let cfg_ui = Rc::new(cfg);
-        let cache_ui = cache_path();
-        glib::timeout_add_local(Duration::from_millis(100), move || {
-            let mut batch = false;
-            loop {
-                match ev_rx.try_recv() {
-                    Ok(ev) => {
-                        batch = true;
-                        match ev {
-                            StoreEvent::Started { provider } => {
-                                if let Some(u) = ui_ui.borrow_mut().as_mut() {
-                                    u.mark_refreshing(&provider);
-                                }
-                            }
-                            StoreEvent::Usage { provider, result } => {
-                                store_ui.borrow_mut().apply_usage(&provider, &result);
-                            }
-                            StoreEvent::Cost { provider, result } => {
-                                store_ui.borrow_mut().apply_cost(&provider, &result);
-                            }
-                        }
-                    }
-                    Err(_) => break,
-                }
-            }
-            if batch {
-                let now = chrono::Utc::now();
-                {
-                    let mut u_ref = ui_ui.borrow_mut();
-                    let s_ref = store_ui.borrow();
-                    if let Some(u) = u_ref.as_mut() {
-                        u.sync(&s_ref, now, &cfg_ui);
-                    }
-                }
-                let s_ref = store_ui.borrow();
-                if let Err(e) = s_ref.save_cache(&cache_ui) {
-                    tracing::warn!(error = %e, "cache save failed");
-                }
-            }
-            glib::ControlFlow::Continue
-        });
-
-        // Long-lived handles live for the process lifetime (v0.1: no graceful
-        // shutdown machinery — quitting the app ends everything).
+        // Fake-data mode still gets a Settings tab (default zai notify).
+        let settings_env = crate::settings::SettingsEnv {
+            config: Rc::clone(&cfg),
+            cli,
+            handle: rt.handle().clone(),
+            req_tx: req_tx_settings,
+            zai_refresh: zai_notify,
+            notice_tx: notice_tx.clone(),
+            config_path: config_path(),
+            autostart_dir: home_dir().join(".config/autostart"),
+        };
+        let ui = Rc::new(RefCell::new(Some(ui::Ui::new(app, &cfg.borrow(), Some(settings_env)))));
+        show_and_drain(&ui, &store, &cfg, ev_rx, notice_rx, &cache_path());
         std::mem::forget((req_tx, rt));
     });
 
     app.run()
+}
+
+fn show_and_drain(
+    ui: &Rc<RefCell<Option<ui::Ui>>>,
+    store: &Rc<RefCell<Store>>,
+    cfg: &Rc<RefCell<config::Config>>,
+    ev_rx: std::sync::mpsc::Receiver<StoreEvent>,
+    notice_rx: std::sync::mpsc::Receiver<String>,
+    cache_path: &std::path::Path,
+) {
+    if let Some(u) = ui.borrow().as_ref() {
+        u.show();
+    }
+
+    let ui = Rc::clone(ui);
+    let store = Rc::clone(store);
+    let cfg = Rc::clone(cfg);
+    let cache_ui = cache_path.to_path_buf();
+
+    // UI-thread drain: apply events + notices, sync pages, save cache.
+    glib::timeout_add_local(Duration::from_millis(100), move || {
+        let mut batch = false;
+        loop {
+            match ev_rx.try_recv() {
+                Ok(ev) => {
+                    batch = true;
+                    match ev {
+                        StoreEvent::Started { provider } => {
+                            if let Some(u) = ui.borrow_mut().as_mut() {
+                                u.mark_refreshing(&provider);
+                            }
+                        }
+                        StoreEvent::Usage { provider, result } => {
+                            store.borrow_mut().apply_usage(&provider, &result);
+                        }
+                        StoreEvent::Cost { provider, result } => {
+                            store.borrow_mut().apply_cost(&provider, &result);
+                        }
+                        StoreEvent::Notice(text) => {
+                            if let Some(u) = ui.borrow().as_ref() {
+                                u.set_notice(&text);
+                            }
+                        }
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+        loop {
+            match notice_rx.try_recv() {
+                Ok(text) => {
+                    if let Some(u) = ui.borrow().as_ref() {
+                        u.set_notice(&text);
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+        if batch {
+            let now = chrono::Utc::now();
+            {
+                let mut u_ref = ui.borrow_mut();
+                let s_ref = store.borrow();
+                let c_ref = cfg.borrow();
+                if let Some(u) = u_ref.as_mut() {
+                    u.sync(&s_ref, now, &c_ref);
+                }
+            }
+            let s_ref = store.borrow();
+            if let Err(e) = s_ref.save_cache(&cache_ui) {
+                tracing::warn!(error = %e, "cache save failed");
+            }
+        }
+        glib::ControlFlow::Continue
+    });
 }
 
 fn config_path() -> PathBuf {

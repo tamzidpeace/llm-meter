@@ -14,6 +14,8 @@ pub enum StoreEvent {
     Started { provider: String },
     Usage { provider: String, result: Result<Vec<UsageEntry>, CliError> },
     Cost { provider: String, result: Result<Vec<CostEntry>, CliError> },
+    /// One-line UI feedback (settings actions); shown on the settings page.
+    Notice(String),
 }
 
 #[derive(Debug, Clone)]
@@ -189,6 +191,7 @@ mod tests {
                     assert!(result.is_ok());
                     cost_ok += 1;
                 }
+                StoreEvent::Notice(_) => {}
             }
         }
     }

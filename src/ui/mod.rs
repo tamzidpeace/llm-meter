@@ -65,11 +65,16 @@ pub struct Ui {
     pub window: adw::Window,
     pub tab_view: adw::TabView,
     pub overview: overview::OverviewPage,
+    pub settings: Option<crate::settings::SettingsPage>,
     pub pages: BTreeMap<String, provider_tab::ProviderPage>,
 }
 
 impl Ui {
-    pub fn new(app: &adw::Application, cfg: &Config) -> Self {
+    pub fn new(
+        app: &adw::Application,
+        cfg: &Config,
+        settings_env: Option<crate::settings::SettingsEnv>,
+    ) -> Self {
         load_css();
         let (window, tab_view) = window::build(app);
 
@@ -77,10 +82,19 @@ impl Ui {
         let overview_tab = tab_view.append(overview.root());
         overview_tab.set_title("Overview");
 
+        let mut settings_page = None;
+        if let Some(env) = settings_env {
+            let page = crate::settings::build_settings_page(env);
+            let tab = tab_view.append(page.widget());
+            tab.set_title("Settings");
+            settings_page = Some(page);
+        }
+
         let mut ui = Self {
             window,
             tab_view,
             overview,
+            settings: settings_page,
             pages: BTreeMap::new(),
         };
         for p in &cfg.providers.enabled {
@@ -122,6 +136,12 @@ impl Ui {
     pub fn mark_refreshing(&mut self, provider: &str) {
         if let Some(page) = self.pages.get_mut(provider) {
             page.set_refreshing();
+        }
+    }
+
+    pub fn set_notice(&self, text: &str) {
+        if let Some(s) = &self.settings {
+            s.set_notice(text);
         }
     }
 
