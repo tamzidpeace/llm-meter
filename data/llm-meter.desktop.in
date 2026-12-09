@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=LLM Meter
+GenericName=AI Usage Meter
+Comment=AI provider usage quotas and token costs, macOS CodexBar style
+Exec=@EXEC@
+Icon=llm-meter
+Terminal=false
+Categories=Development;Monitor;
+Keywords=ai;llm;quota;usage;tokens;codexbar;
+X-GNOME-UsesNotifications=false

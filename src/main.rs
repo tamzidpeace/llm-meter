@@ -222,11 +222,6 @@ fn show_and_drain(ctx: DrainCtx) {
                         StoreEvent::Cost { provider, result } => {
                             store.borrow_mut().apply_cost(&provider, &result);
                         }
-                        StoreEvent::Notice(text) => {
-                            if let Some(u) = ui.borrow().as_ref() {
-                                u.set_notice(&text);
-                            }
-                        }
                     }
                 }
                 Err(_) => break,

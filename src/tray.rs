@@ -4,7 +4,7 @@
 
 use gtk4 as gtk;
 
-use crate::fmt::{status_color, status_rgba, Status};
+use crate::fmt::{status_color, status_rgba};
 
 pub enum TrayCmd {
     Open,

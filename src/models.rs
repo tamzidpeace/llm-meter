@@ -169,7 +169,10 @@ impl UsageEntry {
     }
 
     /// Plan label (e.g. "Lite") — checked at entry level and inside `usage`
-    /// since the live zai nesting isn't validated yet (Task 10 gate).
+    /// since the live zai nesting isn't validated yet (blocked: codexbar CLI
+    /// v0.85.0 segfaults on authenticated zai calls — validated on first
+    /// device where the CLI doesn't crash).
+    #[allow(dead_code)]
     pub fn plan_label(&self) -> Option<&str> {
         self.plan_name
             .as_deref()

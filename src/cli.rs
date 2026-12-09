@@ -4,6 +4,7 @@
 //! are never placed in argv, logs, or any file we write.
 
 use std::path::PathBuf;
+use std::os::unix::process::ExitStatusExt;
 use std::process::Stdio;
 use std::time::Duration;
 
@@ -17,6 +18,8 @@ pub enum CliError {
     NotFound,
     /// Call exceeded the timeout.
     Timeout,
+    /// Process killed by a signal (e.g. segfault) — upstream CLI bug.
+    Crashed { signal: i32 },
     /// Non-zero exit; stderr captured for display.
     NonZero { stderr: String },
     /// Output wasn't the JSON shape we expect.
@@ -29,6 +32,10 @@ impl std::fmt::Display for CliError {
         match self {
             CliError::NotFound => write!(f, "codexbar CLI not found — install it per the README"),
             CliError::Timeout => write!(f, "codexbar call timed out"),
+            CliError::Crashed { signal } => write!(
+                f,
+                "codexbar CLI crashed (terminated by signal {signal}) — upstream bug; try `codexbar diagnose --provider <provider>` or update the CLI"
+            ),
             CliError::NonZero { stderr } => {
                 let s = stderr.trim();
                 if s.is_empty() {
@@ -144,6 +151,9 @@ impl Cli {
             .map_err(|e| CliError::Io(e.to_string()))?;
 
         if !output.status.success() {
+            if let Some(signal) = output.status.signal() {
+                return Err(CliError::Crashed { signal });
+            }
             return Err(CliError::NonZero {
                 stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
             });
@@ -261,6 +271,20 @@ mod tests {
         sb.cli_default_timeout().enable("antigravity").await.unwrap();
         let args = sb.args();
         assert!(args.contains("config") && args.contains("enable") && args.contains("antigravity"));
+    }
+
+    #[tokio::test]
+    async fn segfault_maps_to_crashed() {
+        let sb = sandbox("segv", None, 0, "kill -SEGV $$");
+        match sb.cli_default_timeout().usage("zai").await.unwrap_err() {
+            CliError::Crashed { signal } => assert_eq!(signal, libc_like_sigsegv()),
+            other => panic!("expected Crashed, got {other:?}"),
+        }
+    }
+
+    // SIGSEGV = 11 on x86_64 Linux; keep the test free of libc dep.
+    fn libc_like_sigsegv() -> i32 {
+        11
     }
 
     #[tokio::test]

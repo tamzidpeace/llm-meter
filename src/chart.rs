@@ -200,11 +200,6 @@ pub fn model_breakdown_rows(entries: &[CostEntry]) -> gtk::Box {
     box_
 }
 
-/// Public so the UI can pass cost entries straight through.
-pub fn aggregate_for_rows(entries: &[CostEntry]) -> Vec<(String, u64)> {
-    aggregate_models(entries)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

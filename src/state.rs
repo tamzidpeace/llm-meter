@@ -177,6 +177,9 @@ impl Store {
         }
     }
 
+    /// Store-wide min remaining. Kept as public API (tray uses `tightest()`
+    /// which also carries used%); tests pin this view.
+    #[allow(dead_code)]
     pub fn tightest_left(&self) -> Option<u8> {
         self.providers
             .values()
