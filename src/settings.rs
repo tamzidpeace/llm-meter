@@ -22,13 +22,15 @@ pub enum UiCmd {
 /// Exact desktop-entry text for autostart.
 pub fn autostart_desktop_contents(exec: &str) -> String {
     format!(
-        "[Desktop Entry]\nType=Application\nName=LLM Meter\nExec={exec}\nIcon=llm-meter\nTerminal=false\nCategories=Development;Monitor;\nX-GNOME-UsesNotifications=false\n"
+        "[Desktop Entry]\nType=Application\nName=LLM Watch\nExec={exec}\nIcon=llm-watch\nTerminal=false\nCategories=Development;Monitor;\nStartupWMClass=io.github.tamzidpeace.LLMWatch\nX-GNOME-UsesNotifications=false\n"
     )
 }
 
-/// Write/remove `<dir>/llm-meter.desktop`. Idempotent in both directions.
+/// Write/remove `<dir>/llm-watch.desktop` (and clean up any legacy `llm-meter.desktop`).
 pub fn set_autostart(dir: &Path, exec: &str, on: bool) -> std::io::Result<()> {
-    let entry = dir.join("llm-meter.desktop");
+    let legacy = dir.join("llm-meter.desktop");
+    let _ = std::fs::remove_file(legacy);
+    let entry = dir.join("llm-watch.desktop");
     if on {
         std::fs::create_dir_all(dir)?;
         std::fs::write(entry, autostart_desktop_contents(exec))
@@ -138,7 +140,7 @@ pub fn build_settings_page(env: SettingsEnv) -> SettingsPage {
     let zai_group = adw::PreferencesGroup::new();
     zai_group.set_title("z.ai / GLM");
     zai_group.set_description(Some(
-        "Saved to ~/.config/llm-meter/secrets.toml (0600) and synced to codexbar.",
+        "Saved to ~/.config/llm-watch/secrets.toml (0600) and synced to codexbar.",
     ));
 
     let key_row = adw::PasswordEntryRow::new();
@@ -251,7 +253,7 @@ pub fn build_settings_page(env: SettingsEnv) -> SettingsPage {
             let on = row.is_active();
             let exec = std::env::current_exe()
                 .map(|p| p.to_string_lossy().into_owned())
-                .unwrap_or_else(|_| "llm-meter".into());
+                .unwrap_or_else(|_| "llm-watch".into());
             if let Err(e) = set_autostart(&autostart_dir, &exec, on) {
                 tracing::warn!(error = %e, "autostart toggle failed");
             }
@@ -282,7 +284,7 @@ mod tests {
 
     fn tmpdir(tag: &str) -> PathBuf {
         let p = std::env::temp_dir().join(format!(
-            "llm-meter-settings-{tag}-{}-{}",
+            "llm-watch-settings-{tag}-{}-{}",
             std::process::id(),
             fastrand::u64(..)
         ));
@@ -293,12 +295,12 @@ mod tests {
     #[test]
     fn autostart_on_writes_entry() {
         let dir = tmpdir("on");
-        set_autostart(&dir, "/home/u/.local/bin/llm-meter", true).unwrap();
-        let file = dir.join("llm-meter.desktop");
+        set_autostart(&dir, "/home/u/.local/bin/llm-watch", true).unwrap();
+        let file = dir.join("llm-watch.desktop");
         let text = std::fs::read_to_string(&file).unwrap();
         assert!(text.starts_with("[Desktop Entry]"));
-        assert!(text.contains("Exec=/home/u/.local/bin/llm-meter"));
-        assert!(text.contains("Name=LLM Meter"));
+        assert!(text.contains("Exec=/home/u/.local/bin/llm-watch"));
+        assert!(text.contains("Name=LLM Watch"));
     }
 
     #[test]
@@ -306,14 +308,14 @@ mod tests {
         let dir = tmpdir("off");
         set_autostart(&dir, "/x", true).unwrap();
         set_autostart(&dir, "/x", false).unwrap();
-        assert!(!dir.join("llm-meter.desktop").exists());
+        assert!(!dir.join("llm-watch.desktop").exists());
         set_autostart(&dir, "/x", false).unwrap();
     }
 
     #[test]
     fn contents_roundtrip_parses() {
-        let text = autostart_desktop_contents("/x/llm-meter");
+        let text = autostart_desktop_contents("/x/llm-watch");
         assert!(text.contains("[Desktop Entry]"));
-        assert!(text.contains("Exec=/x/llm-meter"));
+        assert!(text.contains("Exec=/x/llm-watch"));
     }
 }

@@ -1,12 +1,12 @@
-# LLM Meter (`v0.2.0-beta.1`)
+# LLM Watch (`v0.2.0-beta.2`)
 
-A native Linux GTK4 / libadwaita AI usage & cost meter modeled after macOS [CodexBar](https://github.com/steipete/CodexBar) — built for GNOME / Wayland & X11 desktops, combining a borderless CodexBar-style popover overlay with a top-bar `[Logo] 85%` panel indicator.
+A native Linux GTK4 / libadwaita AI usage & cost watch modeled after macOS [CodexBar](https://github.com/steipete/CodexBar) — built for GNOME / Wayland & X11 desktops, combining a borderless CodexBar-style popover overlay with a top-bar `[Logo] 85%` panel indicator.
 
 Powered by a **hybrid engine**:
 - **Native Rust HTTPS client for `z.ai / GLM`** (`api.z.ai` monitor endpoints for 5-hour + MCP quotas, tool breakdown, 24h hourly tokens, and 30d daily tokens)
 - **[`codexbar` CLI](https://github.com/steipete/CodexBar)** for Antigravity, Claude, Gemini, OpenAI Codex, Cursor, GitHub Copilot, OpenRouter, and DeepSeek
 
-![LLM Meter](data/llm-meter.svg)
+![LLM Watch](data/llm-watch.svg)
 
 ## Screenshots
 
@@ -14,7 +14,7 @@ Powered by a **hybrid engine**:
 |---|---|---|
 | ![Overview](docs/screenshots/overview.png) | ![Antigravity](docs/screenshots/antigravity.png) | ![z.ai / GLM](docs/screenshots/zai.png) |
 
-## Highlights (`v0.2.0-beta.1` Beta)
+## Highlights (`v0.2.0-beta.2` Beta)
 
 - **Top-Bar Panel Indicator (`[Logo] 85%`)** — Displays the tightest active provider's vector logo + status dot and crisp `XAyatanaLabel` percentage (`85%`) in the GNOME top bar via StatusNotifierItem.
 - **Borderless Overlay Popover** — Compact `356×660` undecorated overlay with icon-above-label tabs (`Overview` + enabled providers with colored accent underlines), crossfade transitions, outside-focus auto-dismiss, and pinned `Refresh` / `Settings…` / `Quit` footer rows.
@@ -27,19 +27,19 @@ Powered by a **hybrid engine**:
 
 ### Option A: Pre-built Linux x86\_64 Binary (Recommended)
 
-Download the latest beta tarball from [GitHub Releases](https://github.com/tamzidpeace/llm-meter/releases/tag/v0.2.0-beta.1):
+Download the latest beta tarball from [GitHub Releases](https://github.com/tamzidpeace/llm-watch/releases/tag/v0.2.0-beta.2):
 
 ```bash
-curl -LO https://github.com/tamzidpeace/llm-meter/releases/download/v0.2.0-beta.1/llm-meter-v0.2.0-beta.1-linux-x86_64.tar.gz
-curl -LO https://github.com/tamzidpeace/llm-meter/releases/download/v0.2.0-beta.1/SHA256SUMS.txt
+curl -LO https://github.com/tamzidpeace/llm-watch/releases/download/v0.2.0-beta.2/llm-watch-v0.2.0-beta.2-linux-x86_64.tar.gz
+curl -LO https://github.com/tamzidpeace/llm-watch/releases/download/v0.2.0-beta.2/SHA256SUMS.txt
 sha256sum -c SHA256SUMS.txt
 
-tar -xzf llm-meter-v0.2.0-beta.1-linux-x86_64.tar.gz
-cd llm-meter-v0.2.0-beta.1-linux-x86_64
-install -Dm755 llm-meter ~/.local/bin/llm-meter
-install -Dm644 data/llm-meter.svg ~/.local/share/icons/hicolor/scalable/apps/llm-meter.svg
+tar -xzf llm-watch-v0.2.0-beta.2-linux-x86_64.tar.gz
+cd llm-watch-v0.2.0-beta.2-linux-x86_64
+install -Dm755 llm-watch ~/.local/bin/llm-watch
+install -Dm644 data/llm-watch.svg ~/.local/share/icons/hicolor/scalable/apps/llm-watch.svg
 mkdir -p ~/.local/share/applications
-sed "s|@EXEC@|$HOME/.local/bin/llm-meter|g" data/llm-meter.desktop.in > ~/.local/share/applications/llm-meter.desktop
+sed "s|@EXEC@|$HOME/.local/bin/llm-watch|g" data/llm-watch.desktop.in > ~/.local/share/applications/llm-watch.desktop
 gtk-update-icon-cache -f -t ~/.local/share/icons/hicolor 2>/dev/null || true
 ```
 
@@ -50,8 +50,8 @@ Runtime requirements: GTK4 (`libgtk-4-1`), libadwaita (`libadwaita-1-0`), GNOME 
 ```bash
 sudo apt install -y libgtk-4-dev libadwaita-1-dev pkg-config
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
-git clone https://github.com/tamzidpeace/llm-meter.git
-cd llm-meter
+git clone https://github.com/tamzidpeace/llm-watch.git
+cd llm-watch
 ./install.sh
 ```
 
@@ -60,9 +60,9 @@ See [docs/INSTALL.md](docs/INSTALL.md) for Fedora, Arch Linux, autostart setup (
 ## Usage & Shortcuts
 
 ```bash
-llm-meter              # Start and open the overlay window
-llm-meter --tray       # Start silently in the top bar (ideal for login autostart)
-llm-meter --fake-data  # Preview UI using bundled fixtures (no CLI/network needed)
+llm-watch              # Start and open the overlay window
+llm-watch --tray       # Start silently in the top bar (ideal for login autostart)
+llm-watch --fake-data  # Preview UI using bundled fixtures (no CLI/network needed)
 ```
 
 - **Toggle overlay:** Middle-click or double-click the top-bar icon, or select **Open / Hide Overlay** from its menu (`left-click` opens the menu on Ubuntu AppIndicator).
@@ -83,7 +83,7 @@ Detailed per-provider setup and metrics live in [docs/PROVIDERS.md](docs/PROVIDE
 - [Providers Guide](docs/PROVIDERS.md) — Core & popular provider setup, native vs CLI engine, available charts
 - [Configuration Reference](docs/CONFIGURATION.md) — `config.toml`, `secrets.toml` (`0600`), cache, CLI flags, shortcuts
 - [Troubleshooting](docs/TROUBLESHOOTING.md) — AppIndicator icon/label checks, Wayland behavior, `codexbar diagnose`
-- [Changelog](CHANGELOG.md) — Release history (`v0.2.0-beta.1`, `v0.1.0`)
+- [Changelog](CHANGELOG.md) — Release history (`v0.2.0-beta.2`, `v0.2.0-beta.1`, `v0.1.0`)
 - [Architecture & CodexBar Deep Dive](REPORT.md)
 
 ## Development

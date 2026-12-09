@@ -250,7 +250,7 @@ mod tests {
 
     fn stub_cli(tag: &str) -> Cli {
         let dir = std::env::temp_dir().join(format!(
-            "llm-meter-poller-{tag}-{}-{}",
+            "llm-watch-poller-{tag}-{}-{}",
             std::process::id(),
             fastrand::u64(..)
         ));

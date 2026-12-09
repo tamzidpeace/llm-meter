@@ -91,7 +91,7 @@ pub fn build(app: &adw::Application) -> OverlayWindowParts {
     shell.append(&footer);
 
     let window = adw::Window::builder()
-        .title("LLM Meter")
+        .title("LLM Watch")
         .decorated(false)
         .resizable(false)
         .default_width(356)
@@ -99,7 +99,7 @@ pub fn build(app: &adw::Application) -> OverlayWindowParts {
         .content(&shell)
         .build();
     window.set_application(Some(app));
-    window.set_icon_name(Some("llm-meter"));
+    window.set_icon_name(Some("llm-watch"));
 
     // Tray-resident behavior: closing keeps badge + pollers alive.
     window.connect_close_request(|window| {

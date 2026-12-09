@@ -1,5 +1,5 @@
 //! In-memory provider state: last-good snapshots, tightest-quota metric,
-//! and the on-disk cache (`~/.cache/llm-meter/last-state.json`).
+//! and the on-disk cache (`~/.cache/llm-watch/last-state.json`).
 //!
 //! Fail-open rule (spec): errors are recorded, last-good entries are kept,
 //! and the UI must never render fabricated numbers.
@@ -243,7 +243,7 @@ mod tests {
     fn tmpfile(tag: &str) -> PathBuf {
         let mut p = std::env::temp_dir();
         p.push(format!(
-            "llm-meter-state-{tag}-{}-{}.json",
+            "llm-watch-state-{tag}-{}-{}.json",
             std::process::id(),
             fastrand::u64(..)
         ));

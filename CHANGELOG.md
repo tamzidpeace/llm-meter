@@ -1,6 +1,19 @@
 # Changelog
 
-All notable changes to **LLM Meter** are documented in this file.
+All notable changes to **LLM Watch** (formerly **LLM Meter**) are documented in this file.
+
+## [v0.2.0-beta.2] - 2026-12-09
+
+### Changed
+- **Rebranded to LLM Watch**: renamed package, binary (`llm-watch`), desktop entry (`llm-watch.desktop`), tray ID, and GTK application ID (`io.github.tamzidpeace.LLMWatch`), plus repository `tamzidpeace/llm-watch`.
+- **Config & Secrets Migration**: moved config/secrets/cache paths to `~/.config/llm-watch/` and `~/.cache/llm-watch/` with automatic seamless fallback/migration from legacy `~/.config/llm-meter/`.
+
+### Added
+- **App Logo & GNOME Integration**: new obsidian/indigo squircle SVG app logo (`data/llm-watch.svg`), `StartupWMClass`, `window.set_icon_name`, and `gtk-update-icon-cache` refresh in `install.sh` and docs.
+- **Documentation Screenshots & Credits**: bundled clean `--fake-data` screenshots in `docs/screenshots/` and added CodexBar acknowledgements to `README.md`.
+
+### Fixed
+- **GTK4 CLI Flag Handling**: switched to `app.run_with_args(&[])` so `--tray`, `--fake-data`, and `--capture-screenshots` pass through cleanly without `GApplication` rejecting unknown flags.
 
 ## [v0.2.0-beta.1] - 2026-12-09
 

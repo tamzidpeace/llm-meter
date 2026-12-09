@@ -2,7 +2,8 @@
 //!
 //! Replaces the crashing `codexbar` v0.85.0 z.ai path with direct HTTPS calls
 //! to `api.z.ai/api/monitor/usage/{quota/limit,model-usage}` while reading
-//! existing keys from env, `~/.config/llm-meter/secrets.toml`, or
+//! existing keys from env, `~/.config/llm-watch/secrets.toml`, legacy
+//! `~/.config/llm-meter/secrets.toml`, or `~/.config/codexbar/config.json`.
 //! `~/.config/codexbar/config.json`.
 
 use std::path::PathBuf;
@@ -37,6 +38,10 @@ fn home_dir() -> PathBuf {
 }
 
 fn secrets_path() -> PathBuf {
+    home_dir().join(".config/llm-watch/secrets.toml")
+}
+
+fn legacy_secrets_path() -> PathBuf {
     home_dir().join(".config/llm-meter/secrets.toml")
 }
 
@@ -46,8 +51,9 @@ fn codexbar_config_path() -> PathBuf {
 
 /// Resolve the z.ai API key in order:
 /// 1. `Z_AI_API_KEY` environment variable
-/// 2. `~/.config/llm-meter/secrets.toml`
-/// 3. `~/.config/codexbar/config.json` (read-only fallback)
+/// 2. `~/.config/llm-watch/secrets.toml`
+/// 3. `~/.config/llm-meter/secrets.toml` (legacy fallback)
+/// 4. `~/.config/codexbar/config.json` (read-only fallback)
 pub fn load_api_key() -> Option<String> {
     if let Ok(k) = std::env::var("Z_AI_API_KEY") {
         let trimmed = k.trim().to_string();
@@ -56,6 +62,9 @@ pub fn load_api_key() -> Option<String> {
         }
     }
     if let Some(k) = load_from_secrets_file(&secrets_path()) {
+        return Some(k);
+    }
+    if let Some(k) = load_from_secrets_file(&legacy_secrets_path()) {
         return Some(k);
     }
     load_from_codexbar_json(&codexbar_config_path())
@@ -70,7 +79,10 @@ pub fn key_source() -> Option<&'static str> {
         return Some("environment");
     }
     if load_from_secrets_file(&secrets_path()).is_some() {
-        return Some("llm-meter secrets");
+        return Some("llm-watch secrets");
+    }
+    if load_from_secrets_file(&legacy_secrets_path()).is_some() {
+        return Some("legacy llm-meter secrets");
     }
     if load_from_codexbar_json(&codexbar_config_path()).is_some() {
         return Some("codexbar config");
@@ -105,7 +117,7 @@ fn load_from_codexbar_json(path: &std::path::Path) -> Option<String> {
     None
 }
 
-/// Atomically persist the z.ai API key to `~/.config/llm-meter/secrets.toml` (0600).
+/// Atomically persist the z.ai API key to `~/.config/llm-watch/secrets.toml` (0600).
 pub fn save_api_key(key: &str) -> std::io::Result<()> {
     save_api_key_to(&secrets_path(), key)
 }
@@ -613,7 +625,7 @@ mod tests {
     #[test]
     fn secrets_file_roundtrip_and_codexbar_fallback() {
         let dir = std::env::temp_dir().join(format!(
-            "llm-meter-zai-test-{}-{}",
+            "llm-watch-zai-test-{}-{}",
             std::process::id(),
             fastrand::u64(..)
         ));

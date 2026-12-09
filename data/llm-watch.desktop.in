@@ -1,12 +1,12 @@
 [Desktop Entry]
 Type=Application
-Name=LLM Meter
-GenericName=AI Usage Meter
+Name=LLM Watch
+GenericName=AI Usage Watch
 Comment=AI provider usage quotas and token costs, macOS CodexBar style
 Exec=@EXEC@
-Icon=llm-meter
+Icon=llm-watch
 Terminal=false
 Categories=Development;Monitor;
 Keywords=ai;llm;quota;usage;tokens;codexbar;
-StartupWMClass=io.github.tamzidpeace.LLMMeter
+StartupWMClass=io.github.tamzidpeace.LLMWatch
 X-GNOME-UsesNotifications=false

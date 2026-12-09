@@ -1,4 +1,4 @@
-//! LLM Meter — macOS CodexBar-style AI usage meter for Linux.
+//! LLM Watch — macOS CodexBar-style AI usage watch for Linux.
 
 mod chart;
 mod cli;
@@ -69,7 +69,7 @@ fn main() -> glib::ExitCode {
         gtk::gio::ApplicationFlags::FLAGS_NONE
     };
     let app = adw::Application::builder()
-        .application_id("io.github.tamzidpeace.LLMMeter")
+        .application_id("io.github.tamzidpeace.LLMWatch")
         .flags(app_flags)
         .build();
 
@@ -83,6 +83,7 @@ fn main() -> glib::ExitCode {
             return;
         }
 
+        migrate_legacy_config(&config_path());
         let config_existed = config_path().exists();
         let cfg = Rc::new(RefCell::new(config::Config::load(&config_path())));
         let store = Rc::new(RefCell::new(Store::load_cache(&cache_path())));
@@ -351,11 +352,29 @@ fn show_and_drain(ctx: DrainCtx) {
 }
 
 fn config_path() -> PathBuf {
-    home_dir().join(".config/llm-meter/config.toml")
+    home_dir().join(".config/llm-watch/config.toml")
 }
 
 fn cache_path() -> PathBuf {
-    home_dir().join(".cache/llm-meter/last-state.json")
+    home_dir().join(".cache/llm-watch/last-state.json")
+}
+
+fn migrate_legacy_config(dst: &std::path::Path) {
+    if dst.exists() {
+        return;
+    }
+    let legacy = home_dir().join(".config/llm-meter/config.toml");
+    if !legacy.exists() {
+        return;
+    }
+    if let Some(parent) = dst.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Err(e) = std::fs::copy(&legacy, dst) {
+        tracing::warn!(error = %e, "legacy llm-meter config migration failed");
+    } else {
+        tracing::info!("migrated legacy llm-meter config to {}", dst.display());
+    }
 }
 
 fn home_dir() -> PathBuf {

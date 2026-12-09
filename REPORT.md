@@ -1,4 +1,4 @@
-# LLM Meter — Deep-Dive Report: A "CodexBar for Linux"
+# LLM Watch — Deep-Dive Report: A "CodexBar for Linux"
 
 **Date:** 2026-12-09 · **Your machine:** Ubuntu 24.04.5 LTS · GNOME (Wayland) · x86_64
 **Sources:** CodexBar repo (github.com/steipete/CodexBar, MIT), its provider docs (`docs/zai.md`, `docs/antigravity.md`, `docs/claude.md`, `docs/gemini.md`, `Integrations/Linux/*`), codexbar.app, and a live audit of this machine.
@@ -10,7 +10,7 @@
 
 1. **CodexBar already runs on Linux.** The same project ships an official **Qt 6 desktop app (Wayland/X11) + a `codexbar` CLI** for Linux (glibc 2.39+, Qt 6.4+ — Ubuntu 24.04 qualifies exactly). Your machine meets every requirement today, including tray support (Ubuntu's AppIndicator extension is present and enabled).
 2. **All four of your providers are supported by CodexBar's engine** — z.ai/GLM, Antigravity (which *also* reports your Gemini 5-hour/weekly and Claude/GPT quotas), Claude, and Gemini. Two of them (z.ai, Antigravity) will work on this machine with near-zero setup.
-3. **So the real question is not "can we build it?" but "should we?"** Three viable paths: (A) just install the official Linux app, (B) reuse CodexBar's CLI engine with our own thin UI, or (C) build our own open-source **LLM Meter** from scratch — which fits your Notion mission (monthly OSS release + YouTube engineering breakdown) and is fully feasible: every data source it uses is documented in §4 of this report.
+3. **So the real question is not "can we build it?" but "should we?"** Three viable paths: (A) just install the official Linux app, (B) reuse CodexBar's CLI engine with our own thin UI, or (C) build our own open-source **LLM Watch** from scratch — which fits your Notion mission (monthly OSS release + YouTube engineering breakdown) and is fully feasible: every data source it uses is documented in §4 of this report.
 4. **My recommendation: do A this week (it may fully solve your daily need in under an hour), then build C as one of your monthly open-source projects** — it's a perfect-sized 🟡 Medium project with a killer video angle: *"I built a free, open-source CodexBar alternative for Linux."*
 
 ---
@@ -59,7 +59,7 @@ Checked `Integrations/Linux/qml/*.qml` (QuickView, Dashboard, UsageChart, UsageC
 - ❌ No weekly-window cost estimates ("≥ $5.77 · ≥ 14M" style rows on your Antigravity tab), no tokscale-style 30d token/cost history for Antigravity
 - ❌ No WidgetKit widgets, richer menu-bar customization, or per-account sub-switcher
 
-**Conclusion:** your observation is correct — same data engine, a genuine functional subset as UI. The macOS-style rich popover (tabbed quota cards + token charts + cost history) does not exist on Linux today. Building our own GTK4/libadwaita UI that matches your Mac experience is exactly the gap an open-source **LLM Meter** would fill.
+**Conclusion:** your observation is correct — same data engine, a genuine functional subset as UI. The macOS-style rich popover (tabbed quota cards + token charts + cost history) does not exist on Linux today. Building our own GTK4/libadwaita UI that matches your Mac experience is exactly the gap an open-source **LLM Watch** would fill.
 
 ### Community front-ends (all consume the Linux CLI's JSON)
 
@@ -150,7 +150,7 @@ Install just the `codexbar` CLI; build our own front-end that consumes `codexbar
 - **Pros:** All the fragile provider parsing stays upstream; we own the look (GTK4/libadwaita popover, GNOME extension, or Waybar module — all proven by community projects).
 - **Cons:** Depends on a third-party binary; not fully "ours"; users must install CodexBar CLI.
 
-### Option C — Build our own open-source **LLM Meter** from scratch *(MVP 2–4 weeks part-time)*
+### Option C — Build our own open-source **LLM Watch** from scratch *(MVP 2–4 weeks part-time)*
 
 The real project — idea #164. Full architecture in §7. Every data source is known and workable on Linux (§4). MIT-licensed CodexBar documents all endpoints, so we build on verified knowledge, not guesswork.
 - **Pros:** Fully ours; privacy-first local tool; perfect YouTube project ("I built a free open-source CodexBar alternative for Linux"); Rust portfolio piece; extensible (Codex, Copilot, etc. later).
@@ -162,11 +162,11 @@ A removes today's pain within the hour and simultaneously *validates on your mac
 
 ---
 
-## 7. Proposed architecture for LLM Meter (Option C)
+## 7. Proposed architecture for LLM Watch (Option C)
 
 ```
 ┌─────────────────────────────────────────────────────────┐
-│                     llm-meter daemon                     │
+│                     llm-watch daemon                     │
 │              (Rust, systemd user service)                │
 │                                                          │
 │  ┌──────────┐ ┌──────────────┐ ┌──────────────────────┐ │
@@ -192,7 +192,7 @@ A removes today's pain within the hour and simultaneously *validates on your mac
 
 - **Language:** Rust (single static binary, ~5–10 MB RSS, ksni for SNI tray; matches your idea bank's Rust affinity). A Python spike can validate parsers in a weekend first.
 - **Polling:** 60–120 s default + jitter; backoff on failure; on-demand refresh via socket; cache last-good snapshot (stale-flag, never fake 0%).
-- **Config:** `~/.config/llm-meter/config.toml`; keys stored 0600; per-provider toggles.
+- **Config:** `~/.config/llm-watch/config.toml`; keys stored 0600; per-provider toggles.
 - **UI v1:** tray icon showing tightest quota %, menu listing all providers/windows with reset countdowns, links to z.ai/Antigravity dashboards. **UI v2:** Waybar module + GTK4 popover with charts (mirror your Mac's hourly/daily token bars).
 - **Packaging:** `.deb` + AUR + AppImage; XDG autostart; GitHub Releases with sha256.
 - **Testing:** recorded fixture JSON per provider; parser unit tests; a `--diagnose` command (CodexBar's pattern) for support.

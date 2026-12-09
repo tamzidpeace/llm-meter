@@ -1,6 +1,6 @@
 # Providers Guide
 
-LLM Meter uses a **hybrid engine** routing each provider to the fastest, most reliable source:
+LLM Watch uses a **hybrid engine** routing each provider to the fastest, most reliable source:
 
 - **Native Rust HTTPS client (`src/zai.rs`)** for `z.ai / GLM`
 - **`codexbar` CLI (`src/cli.rs`)** for all other providers, with concurrent `usage` + `cost` polling so a slow or unauthenticated usage probe never blocks local cost/token history.
@@ -11,7 +11,7 @@ LLM Meter uses a **hybrid engine** routing each provider to the fastest, most re
 
 ### 1. Antigravity (`antigravity`)
 - **Engine:** `codexbar usage --provider antigravity` + `codexbar cost --provider antigravity --days 30`
-- **Setup:** Sign in with your Antigravity IDE/CLI account; no extra API key needed in LLM Meter.
+- **Setup:** Sign in with your Antigravity IDE/CLI account; no extra API key needed in LLM Watch.
 - **What you see:**
   - Deduplicated quota windows (`Gemini 5-hour`, `Gemini weekly`, `Claude/GPT 5-hour`, `Claude/GPT weekly`) with pace ticks and reserve captions
   - Plan badge, account label, `Today` & `30d` USD spend, `30d tokens`, `Requests`
@@ -21,7 +21,7 @@ LLM Meter uses a **hybrid engine** routing each provider to the fastest, most re
 - **Engine:** Native Rust HTTPS client (`api.z.ai/api/monitor/usage/quota/limit` and `api.z.ai/api/monitor/usage/model-usage`)
 - **API Key Resolution Order:**
   1. `Z_AI_API_KEY` environment variable
-  2. `~/.config/llm-meter/secrets.toml` (`0600` permissions — managed from Settings)
+  2. `~/.config/llm-watch/secrets.toml` (`0600` permissions — managed from Settings)
   3. `~/.config/codexbar/config.json` (read-only automatic fallback if already configured)
 - **Setup:** Paste your z.ai API key in **Settings… (`Ctrl+,`) → z.ai / GLM** and click **Save**. Keys are never written to `config.toml`.
 - **What you see:**
@@ -58,4 +58,4 @@ Authenticate these via `codexbar` (e.g., `codexbar diagnose --provider codex --f
 
 ## Public API Cost Fallback (`src/pricing.rs`)
 
-When a provider's CLI or monitor endpoint reports raw token counts without USD pricing (`unpriced > 0`), LLM Meter estimates USD spend using public per-1M-token rates (Claude, Gemini, GLM, DeepSeek, GPT/Codex) and labels the card with `est. API price`.
+When a provider's CLI or monitor endpoint reports raw token counts without USD pricing (`unpriced > 0`), LLM Watch estimates USD spend using public per-1M-token rates (Claude, Gemini, GLM, DeepSeek, GPT/Codex) and labels the card with `est. API price`.

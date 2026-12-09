@@ -1,4 +1,4 @@
-//! App config (`~/.config/llm-meter/config.toml`).
+//! App config (`~/.config/llm-watch/config.toml`).
 //!
 //! API keys must NEVER live here (design anti-goal) — they are stored only in
 //! the codexbar CLI's own config via `codexbar config set-api-key`.
@@ -99,7 +99,7 @@ mod tests {
     fn tmpfile(tag: &str) -> PathBuf {
         let mut p = std::env::temp_dir();
         p.push(format!(
-            "llm-meter-cfg-test-{tag}-{}-{}.toml",
+            "llm-watch-cfg-test-{tag}-{}-{}.toml",
             std::process::id(),
             fastrand::u64(..)
         ));

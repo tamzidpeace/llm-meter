@@ -33,11 +33,11 @@ pub struct TrayService {
 
 impl ksni::Tray for TrayService {
     fn id(&self) -> String {
-        "llm-meter".into()
+        "llm-watch".into()
     }
 
     fn title(&self) -> String {
-        "LLM Meter".into()
+        "LLM Watch".into()
     }
 
     fn x_ayatana_label(&self) -> String {
@@ -55,7 +55,7 @@ impl ksni::Tray for TrayService {
         ksni::ToolTip {
             icon_name: String::new(),
             icon_pixmap: Vec::new(),
-            title: "LLM Meter".into(),
+            title: "LLM Watch".into(),
             description: match self.left {
                 Some(l) => format!("Tightest quota: {l}% left"),
                 None => "No live quota data".into(),

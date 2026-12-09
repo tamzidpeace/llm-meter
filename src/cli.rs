@@ -185,7 +185,7 @@ mod tests {
     /// into the script text (no shared process env — tests run in parallel).
     fn sandbox(tag: &str, fixture: Option<&str>, exit_code: i32, prelude: &str) -> Sandbox {
         let dir = std::env::temp_dir().join(format!(
-            "llm-meter-cli-{tag}-{}-{}",
+            "llm-watch-cli-{tag}-{}-{}",
             std::process::id(),
             fastrand::u64(..)
         ));
@@ -294,7 +294,7 @@ mod tests {
     #[tokio::test]
     async fn timeout_kills_child_process() {
         let dir = std::env::temp_dir().join(format!(
-            "llm-meter-kill-{}-{}",
+            "llm-watch-kill-{}-{}",
             std::process::id(),
             fastrand::u64(..)
         ));
