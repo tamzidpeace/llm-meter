@@ -200,6 +200,22 @@ pub fn remaining_percent(w: &RateWindow) -> u8 {
     (100.0 - w.used_percent).round().clamp(0.0, 100.0) as u8
 }
 
+/// Per-model token totals across all daily entries, sorted desc.
+/// Per-model token totals across all daily entries, sorted desc.
+pub fn aggregate_models(entries: &[CostEntry]) -> Vec<(String, u64)> {
+    let mut totals: std::collections::BTreeMap<String, u64> = std::collections::BTreeMap::new();
+    for entry in entries {
+        for day in &entry.daily {
+            for m in &day.model_breakdowns {
+                *totals.entry(m.model_name.clone()).or_insert(0) += m.total_tokens;
+            }
+        }
+    }
+    let mut out: Vec<(String, u64)> = totals.into_iter().collect();
+    out.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    out
+}
+
 pub fn parse_usage(json: &str) -> Result<Vec<UsageEntry>, serde_json::Error> {
     serde_json::from_str(json)
 }

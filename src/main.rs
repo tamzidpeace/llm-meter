@@ -1,6 +1,7 @@
 //! LLM Meter — macOS CodexBar-style AI usage meter for Linux.
 //! See docs/superpowers/specs/2026-12-09-llm-meter-v0.1-design.md.
 
+mod chart;
 mod cli;
 mod config;
 mod fmt;

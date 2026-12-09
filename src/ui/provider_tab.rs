@@ -4,6 +4,7 @@
 use gtk4 as gtk;
 use gtk::prelude::*;
 
+use crate::chart;
 use crate::fmt;
 use crate::models::UsageEntry;
 use crate::state::{EntryStatus, ProviderSnapshot};
@@ -150,6 +151,17 @@ impl ProviderPage {
         if let Some(cost) = &snap.cost {
             let strip = self.cost_strip(cost);
             self.body.append(&strip);
+
+            if cost.daily.is_empty() {
+                self.body.append(&status_line("No token history yet"));
+            } else {
+                let readout = status_line("");
+                let chart = chart::DailyTokenChart::new(readout.clone());
+                chart.set_daily(&cost.daily);
+                self.body.append(chart.upcast_ref::<gtk::Widget>());
+                self.body.append(&readout);
+                self.body.append(&chart::model_breakdown_rows(std::slice::from_ref(cost)));
+            }
         } else if let Some(err) = &snap.cost_error {
             let l = status_line(&format!("cost unavailable: {err}"));
             self.body.append(&l);
