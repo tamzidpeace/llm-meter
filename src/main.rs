@@ -1,3 +1,4 @@
+mod config;
 mod fmt;
 mod models;
 
