@@ -57,12 +57,25 @@ fn main() -> glib::ExitCode {
 
     adw::init().expect("libadwaita init");
 
+    let args: Vec<String> = std::env::args().collect();
+    let capture_dir: Option<PathBuf> = args
+        .windows(2)
+        .find(|w| w[0] == "--capture-screenshots")
+        .map(|w| PathBuf::from(&w[1]));
+
+    let app_flags = if capture_dir.is_some() {
+        gtk::gio::ApplicationFlags::NON_UNIQUE
+    } else {
+        gtk::gio::ApplicationFlags::FLAGS_NONE
+    };
     let app = adw::Application::builder()
         .application_id("io.github.tamzidpeace.LLMMeter")
+        .flags(app_flags)
         .build();
 
     let ui = Rc::new(RefCell::new(None::<ui::Ui>));
     let ui_for_activate = Rc::clone(&ui);
+    let capture_dir_for_activate = capture_dir.clone();
 
     app.connect_activate(move |app| {
         if let Some(existing) = ui_for_activate.borrow().as_ref() {
@@ -90,7 +103,7 @@ fn main() -> glib::ExitCode {
             timeout: Duration::from_secs(20),
         };
 
-        let fake = std::env::args().any(|a| a == "--fake-data");
+        let fake = std::env::args().any(|a| a == "--fake-data") || capture_dir_for_activate.is_some();
         let start_in_tray = std::env::args().any(|a| a == "--tray");
 
         if !fake {
@@ -141,7 +154,7 @@ fn main() -> glib::ExitCode {
         let (tray_tx, tray_rx) = std::sync::mpsc::channel::<TrayCmd>();
         let (tray_upd_tx, mut tray_upd_rx) =
             tokio::sync::mpsc::unbounded_channel::<TrayState>();
-        {
+        if capture_dir_for_activate.is_none() {
             let tray_tx = tray_tx.clone();
             rt.spawn(async move {
                 let service = TrayService {
@@ -169,9 +182,15 @@ fn main() -> glib::ExitCode {
                     }
                 }
             });
+        } else {
+            let _ = &mut tray_upd_rx;
         }
 
         let _ = tray_upd_tx.send(build_tray_state(&store.borrow(), &cfg.borrow(), chrono::Utc::now()));
+
+        if let Some(dir) = capture_dir_for_activate.clone() {
+            schedule_screenshot_capture(Rc::clone(&ui_for_activate), app.clone(), dir);
+        }
 
         let ctx = DrainCtx {
             ui: Rc::clone(&ui_for_activate),
@@ -197,7 +216,7 @@ fn main() -> glib::ExitCode {
         std::mem::forget((cmd_tx, rt));
     });
 
-    app.run()
+    app.run_with_args::<&str>(&[])
 }
 
 fn build_tray_state(store: &Store, cfg: &config::Config, now: chrono::DateTime<chrono::Utc>) -> TrayState {
@@ -380,4 +399,52 @@ fn seed_fake_data(ev_tx: &std::sync::mpsc::Sender<StoreEvent>) {
             result: Ok(entries),
         });
     }
+}
+
+fn schedule_screenshot_capture(
+    ui: Rc<RefCell<Option<ui::Ui>>>,
+    app: adw::Application,
+    dir: PathBuf,
+) {
+    let _ = std::fs::create_dir_all(&dir);
+    let step = Rc::new(std::cell::Cell::new(0usize));
+    let tabs = ["overview", "antigravity", "zai"];
+    glib::timeout_add_local(Duration::from_millis(450), move || {
+        let cur = step.get();
+        if let Some(u) = ui.borrow_mut().as_mut() {
+            u.ensure_page("antigravity");
+            u.ensure_page("zai");
+            u.show();
+            if cur == 0 {
+                u.select_tab(tabs[0]);
+                step.set(1);
+                return glib::ControlFlow::Continue;
+            }
+            let idx = cur - 1;
+            if idx < tabs.len() {
+                let win = &u.window;
+                let w = win.width().max(356) as f64;
+                let h = win.height().max(660) as f64;
+                let paintable = gtk::WidgetPaintable::new(Some(win.upcast_ref::<gtk::Widget>()));
+                let snapshot = gtk::Snapshot::new();
+                paintable.snapshot(&snapshot, w, h);
+                if let Some(node) = snapshot.to_node() {
+                    if let Some(renderer) = win.renderer() {
+                        let tex = renderer.render_texture(&node, None);
+                        let out = dir.join(format!("{}.png", tabs[idx]));
+                        if let Err(e) = tex.save_to_png(&out) {
+                            tracing::warn!(error = %e, path = %out.display(), "screenshot save failed");
+                        }
+                    }
+                }
+                if idx + 1 < tabs.len() {
+                    u.select_tab(tabs[idx + 1]);
+                    step.set(cur + 1);
+                    return glib::ControlFlow::Continue;
+                }
+            }
+        }
+        app.quit();
+        glib::ControlFlow::Break
+    });
 }

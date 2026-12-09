@@ -563,14 +563,14 @@ mod tests {
                      "window": {"usedPercent": 10.0, "windowMinutes": 10080}}
                 ],
                 "updatedAt": "2026-12-09T05:00:00Z",
-                "identity": {"email": "tamjedpeace@gmail.com"}
+                "identity": {"email": "user@example.com"}
             }
         }]"#;
         let entries = parse_usage(json).expect("parse");
         let e = &entries[0];
         let u = e.usage.as_ref().unwrap();
         assert_eq!(e.plan_label(), Some("Lite"));
-        assert_eq!(e.account_label().as_deref(), Some("tamjedpeace@gmail.com"));
+        assert_eq!(e.account_label().as_deref(), Some("user@example.com"));
         assert_eq!(remaining_percent(u.primary.as_ref().unwrap()), 58);
         assert_eq!(u.extra_rate_windows[0].title.as_deref(), Some("MCP"));
     }

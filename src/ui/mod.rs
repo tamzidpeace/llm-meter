@@ -442,4 +442,8 @@ impl Ui {
             self.show();
         }
     }
+
+    pub fn select_tab(&self, name: &str) {
+        select_tab_in_strip(&self.stack, &self.tab_buttons, name);
+    }
 }

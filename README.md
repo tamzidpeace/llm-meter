@@ -8,6 +8,12 @@ Powered by a **hybrid engine**:
 
 ![LLM Meter](data/llm-meter.svg)
 
+## Screenshots
+
+| Overview | Antigravity | z.ai / GLM |
+|---|---|---|
+| ![Overview](docs/screenshots/overview.png) | ![Antigravity](docs/screenshots/antigravity.png) | ![z.ai / GLM](docs/screenshots/zai.png) |
+
 ## Highlights (`v0.2.0-beta.1` Beta)
 
 - **Top-Bar Panel Indicator (`[Logo] 85%`)** — Displays the tightest active provider's vector logo + status dot and crisp `XAyatanaLabel` percentage (`85%`) in the GNOME top bar via StatusNotifierItem.
@@ -87,6 +93,12 @@ cargo test live_zai_smoke_test -- --ignored   # Live smoke test against api.z.ai
 cargo run -- --fake-data # Launch overlay with sample fixtures
 ```
 
+## Credits & Acknowledgements
+
+- **[CodexBar](https://github.com/steipete/CodexBar)** ([codexbar.app](https://codexbar.app)) by **Peter Steinberger ([@steipete](https://github.com/steipete))** (MIT License) — original macOS menu-bar UX/design inspiration and the [`codexbar`](https://github.com/steipete/CodexBar) CLI data engine that powers non-z.ai provider probing.
+- **[gtk-rs](https://gtk-rs.org/)** (`gtk4` / `libadwaita`) — Rust bindings powering the native Linux Wayland/X11 UI and Cairo vector rendering.
+- **[ksni](https://github.com/iovxw/ksni)** — Rust StatusNotifierItem (`XAyatanaLabel`) implementation for the GNOME top-bar indicator.
+
 ## License
 
-MIT — see [LICENSE](LICENSE). Engine inspiration & CLI backend: [CodexBar](https://github.com/steipete/CodexBar) (MIT).
+MIT — see [LICENSE](LICENSE). Built atop ideas and tooling from [CodexBar](https://github.com/steipete/CodexBar) (MIT).

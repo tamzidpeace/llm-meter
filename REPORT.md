@@ -24,7 +24,7 @@ Your two screenshots (from your Mac) show exactly the setup you want on Linux:
 | Screenshot | What it shows |
 |---|---|
 | `z.ai / GLM` tab | Plan "Lite", **5-hour window** bar, **MCP quota** bar (resets in 10d), token/MCP quota details, per-tool counts (search-prime, web-reader, zread), **hourly token chart** (GLM-5.3-Flash 37.5M, GLM-5.3 932k) and **daily token chart** (GLM-5.3-Flash 566M, GLM-5.3 157M, GLM-5.4 56.8M) |
-| `Antigravity` tab | Two accounts (tamjedpeace@ / arafatpeaceent2@), **Gemini 5-hour** + **Gemini weekly** bars, **Claude/GPT 5-hour** + **Claude/GPT weekly** bars, 30-day cost ($78.11), 30d tokens (309M), request count, and weekly window cost estimates |
+| `Antigravity` tab | Two accounts (account1@ / account2@), **Gemini 5-hour** + **Gemini weekly** bars, **Claude/GPT 5-hour** + **Claude/GPT weekly** bars, 30-day cost ($78.11), 30d tokens (309M), request count, and weekly window cost estimates |
 | Menu-bar icon | `95%` text meter next to the Antigravity icon |
 
 Note the important insight: **your "Gemini" quota is already inside the Antigravity tab.** Antigravity reports Gemini-model quotas natively (5-hour + weekly) — on Linux this matters a lot (see §4.4).
