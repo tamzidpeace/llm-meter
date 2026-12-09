@@ -1,22 +1,34 @@
-//! Tray badge (StatusNotifierItem): meter glyph + tightest "% left" drawn
-//! into the icon pixmap — GNOME's AppIndicator host ignores SNI Title text,
-//! so the number must be part of the image itself (design Goal 3).
+//! Tray badge (StatusNotifierItem): crisp 64×64 vector provider logo + status dot,
+//! paired with GNOME AppIndicator `XAyatanaLabel` ("85%") so the percentage
+//! renders in native crisp top-bar typography right beside the icon.
 
 use gtk4 as gtk;
 
 use crate::fmt::{status_color, status_rgba};
+use crate::icons::draw_provider_logo;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayCmd {
-    Open,
+    Toggle,
     RefreshAll,
     Quit,
+}
+
+#[derive(Debug, Clone)]
+pub struct TrayState {
+    pub tightest_provider: Option<String>,
+    pub left: Option<u8>,
+    pub used_of_tightest: Option<f64>,
+    pub summaries: Vec<(String, String)>,
 }
 
 #[derive(Clone)]
 pub struct TrayService {
     pub cmd_tx: std::sync::mpsc::Sender<TrayCmd>,
+    pub tightest_provider: Option<String>,
     pub left: Option<u8>,
     pub used_of_tightest: Option<f64>,
+    pub summaries: Vec<(String, String)>,
 }
 
 impl ksni::Tray for TrayService {
@@ -26,6 +38,17 @@ impl ksni::Tray for TrayService {
 
     fn title(&self) -> String {
         "LLM Meter".into()
+    }
+
+    fn x_ayatana_label(&self) -> String {
+        match self.left {
+            Some(l) => format!("{l}%"),
+            None => "–".into(),
+        }
+    }
+
+    fn x_ayatana_label_guide(&self) -> String {
+        "100%".into()
     }
 
     fn tool_tip(&self) -> ksni::ToolTip {
@@ -41,47 +64,71 @@ impl ksni::Tray for TrayService {
     }
 
     fn icon_pixmap(&self) -> Vec<ksni::Icon> {
-        vec![render_badge(self.left, self.used_of_tightest)]
+        vec![render_badge(
+            self.tightest_provider.as_deref(),
+            self.left,
+            self.used_of_tightest,
+        )]
     }
 
-    // On GNOME AppIndicator, clicks open the menu; this Activate callback is
-    // best-effort for hosts that support it.
     fn activate(&mut self, _x: i32, _y: i32) {
-        let _ = self.cmd_tx.send(TrayCmd::Open);
+        let _ = self.cmd_tx.send(TrayCmd::Toggle);
+    }
+
+    fn secondary_activate(&mut self, _x: i32, _y: i32) {
+        let _ = self.cmd_tx.send(TrayCmd::Toggle);
     }
 
     fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
         use ksni::menu::StandardItem;
         use ksni::MenuItem::*;
-        let open = StandardItem {
-            label: "Open".into(),
+        let mut items: Vec<ksni::MenuItem<Self>> = Vec::new();
+        items.push(Standard(StandardItem {
+            label: "Open / Hide Overlay".into(),
             activate: Box::new(|s: &mut Self| {
-                let _ = s.cmd_tx.send(TrayCmd::Open);
+                let _ = s.cmd_tx.send(TrayCmd::Toggle);
             }),
             ..Default::default()
-        };
-        let refresh = StandardItem {
+        }));
+        items.push(Separator);
+        if !self.summaries.is_empty() {
+            for (name, val) in &self.summaries {
+                items.push(Standard(StandardItem {
+                    label: format!("{name} · {val}"),
+                    enabled: false,
+                    ..Default::default()
+                }));
+            }
+            items.push(Separator);
+        }
+        items.push(Standard(StandardItem {
             label: "Refresh all".into(),
             activate: Box::new(|s: &mut Self| {
                 let _ = s.cmd_tx.send(TrayCmd::RefreshAll);
             }),
             ..Default::default()
-        };
-        let quit = StandardItem {
+        }));
+        items.push(Separator);
+        items.push(Standard(StandardItem {
             label: "Quit".into(),
             activate: Box::new(|s: &mut Self| {
                 let _ = s.cmd_tx.send(TrayCmd::Quit);
             }),
             ..Default::default()
-        };
-        vec![Standard(open), Standard(refresh), Separator, Standard(quit)]
+        }));
+        items
     }
 }
 
-const BADGE_SIZE: i32 = 96;
+const BADGE_SIZE: i32 = 64;
 
-/// 96×96 ARGB32 badge: status-colored ring + big centered "NN%" (or "–").
-pub fn render_badge(left: Option<u8>, used_of_tightest: Option<f64>) -> ksni::Icon {
+/// 64×64 ARGB32 icon: centered white provider vector logo + status dot in the
+/// bottom-right corner (never draws tiny unreadable text inside the icon).
+pub fn render_badge(
+    provider: Option<&str>,
+    left: Option<u8>,
+    used_of_tightest: Option<f64>,
+) -> ksni::Icon {
     use gtk::cairo::Format::ARgb32;
 
     let size = BADGE_SIZE;
@@ -90,93 +137,83 @@ pub fn render_badge(left: Option<u8>, used_of_tightest: Option<f64>) -> ksni::Ic
     {
         let cr = gtk::cairo::Context::new(&surface).expect("badge context");
 
-        // Status color: thresholds on the *used* percent of the tightest window.
+        // Provider vector logo centered at ~48px inside 64×64 canvas.
+        let logo_id = provider.unwrap_or("meter");
+        let logo_size = 48.0;
+        let offset = (size as f64 - logo_size) / 2.0;
+        let _ = cr.save();
+        cr.translate(offset, offset);
+        draw_provider_logo(&cr, logo_id, logo_size, 0.94, 0.94, 0.96, 1.0);
+        let _ = cr.restore();
+
+        // Status dot in bottom-right corner with dark cutout ring.
         let (r, g, b): (f64, f64, f64) = if left.is_none() && used_of_tightest.is_none() {
-            (0.6, 0.6, 0.6) // idle gray
+            (0.60, 0.60, 0.62)
         } else {
             let used = used_of_tightest.unwrap_or(0.0);
             status_rgba(status_color(used, 80.0, 95.0))
         };
+        let cx = size as f64 - 13.0;
+        let cy = size as f64 - 13.0;
+        cr.set_operator(gtk::cairo::Operator::Clear);
+        cr.arc(cx, cy, 11.5, 0.0, 2.0 * std::f64::consts::PI);
+        let _ = cr.fill();
 
-        // Ring
-        cr.set_line_width(10.0);
+        cr.set_operator(gtk::cairo::Operator::Over);
         cr.set_source_rgb(r, g, b);
-        cr.arc(
-            size as f64 / 2.0,
-            size as f64 / 2.0,
-            size as f64 / 2.0 - 7.0,
-            0.0,
-            2.0 * std::f64::consts::PI,
-        );
-        let _ = cr.stroke();
-
-        // Percentage text
-        let text = match left {
-            Some(l) => format!("{l}%"),
-            None => "–".to_string(),
-        };
-        cr.set_source_rgb(0.92, 0.92, 0.92);
-        cr.select_font_face("Sans", gtk::cairo::FontSlant::Normal, gtk::cairo::FontWeight::Bold);
-        // Shrink until "100%" fits inside the ring (96px canvas, ~84px usable).
-        let mut font_size = 40.0f64;
-        let ext = loop {
-            cr.set_font_size(font_size);
-            let e = cr.text_extents(&text).expect("text extents");
-            if e.width() <= 80.0 || font_size <= 22.0 {
-                break e;
-            }
-            font_size -= 4.0;
-        };
-        let x = (size as f64 - ext.width()) / 2.0;
-        let y = (size as f64 + ext.height()) / 2.0;
-        cr.move_to(x, y);
-        let _ = cr.show_text(&text);
+        cr.arc(cx, cy, 8.5, 0.0, 2.0 * std::f64::consts::PI);
+        let _ = cr.fill();
     }
 
-    // Cairo ARGB32 memory layout (little-endian) is B,G,R,A per pixel;
+    // Cairo ARGB32 little-endian memory layout is B,G,R,A per pixel;
     // StatusNotifier wants network-order A,R,G,B — reverse each pixel.
     let owned = surface.take_data().expect("surface data");
-    let mut data = Vec::with_capacity(owned.len());
-    for px in owned.iter() {
-        data.push(*px);
-    }
-    let mut data = data; // Vec<u8> in cairo BGRA order
+    let mut data = owned.to_vec();
     for px in data.chunks_exact_mut(4) {
         px.reverse();
     }
 
-    ksni::Icon { width: size, height: size, data }
-}
-
-/// Render helper: draws and returns ARGB32-network-order bytes.
-#[cfg(test)]
-fn badge_pixels(left: Option<u8>, used: Option<f64>) -> (i32, i32, Vec<u8>) {
-    let icon = render_badge(left, used);
-    (icon.width, icon.height, icon.data)
+    ksni::Icon {
+        width: size,
+        height: size,
+        data,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ksni::Tray;
 
     #[test]
-    fn badge_dimensions() {
-        let (w, h, data) = badge_pixels(Some(95), Some(5.0));
-        assert_eq!((w, h), (96, 96));
-        assert_eq!(data.len(), 96 * 96 * 4);
+    fn badge_dimensions_and_pixels() {
+        let icon = render_badge(Some("zai"), Some(85), Some(15.0));
+        assert_eq!((icon.width, icon.height), (64, 64));
+        assert_eq!(icon.data.len(), 64 * 64 * 4);
+        let opaque = icon.data.chunks_exact(4).filter(|p| p[0] > 0).count();
+        assert!(opaque >= 300, "logo+dot should cover >=300 px, got {opaque}");
     }
 
     #[test]
-    fn badge_has_pixels() {
-        let (_w, _h, data) = badge_pixels(Some(95), Some(5.0));
-        let opaque = data.chunks_exact(4).filter(|p| p[0] > 0).count();
-        assert!(opaque >= 1000, "ring+text should cover ≥1000 px, got {opaque}");
+    fn badge_none_state_renders_fallback_and_dot() {
+        let icon = render_badge(None, None, None);
+        let opaque = icon.data.chunks_exact(4).filter(|p| p[0] > 0).count();
+        assert!(opaque >= 200, "fallback+dot should draw, got {opaque}");
     }
 
     #[test]
-    fn badge_none_state_has_ring() {
-        let (_w, _h, data) = badge_pixels(None, None);
-        let opaque = data.chunks_exact(4).filter(|p| p[0] > 0).count();
-        assert!(opaque >= 100, "idle ring should still draw, got {opaque}");
+    fn ayatana_label_formats_percent_and_empty() {
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let mut svc = TrayService {
+            cmd_tx: tx,
+            tightest_provider: Some("zai".into()),
+            left: Some(85),
+            used_of_tightest: Some(15.0),
+            summaries: vec![],
+        };
+        assert_eq!(svc.x_ayatana_label(), "85%");
+        assert_eq!(svc.x_ayatana_label_guide(), "100%");
+        svc.left = None;
+        assert_eq!(svc.x_ayatana_label(), "–");
     }
 }

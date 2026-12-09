@@ -1,22 +1,23 @@
 //! LLM Meter — macOS CodexBar-style AI usage meter for Linux.
-//! See docs/superpowers/specs/2026-12-09-llm-meter-v0.1-design.md.
 
 mod chart;
 mod cli;
 mod config;
 mod fmt;
+mod icons;
 mod models;
 mod poller;
+mod pricing;
+mod providers;
 mod settings;
 mod state;
 mod tray;
 mod ui;
+mod zai;
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Arc;
 use std::time::Duration;
 
 use gtk4 as gtk;
@@ -25,9 +26,10 @@ use gtk::prelude::*;
 use libadwaita as adw;
 
 use ksni::TrayMethods;
-use poller::{PollerCfg, RefreshReq, StoreEvent};
-use state::Store;
-use tray::{TrayCmd, TrayService};
+use poller::{PollerCfg, PollerCmd, StoreEvent};
+use settings::UiCmd;
+use state::{EntryStatus, Store};
+use tray::{TrayCmd, TrayService, TrayState};
 
 struct DrainCtx {
     ui: Rc<RefCell<Option<ui::Ui>>>,
@@ -35,12 +37,12 @@ struct DrainCtx {
     cfg: Rc<RefCell<config::Config>>,
     ev_rx: std::sync::mpsc::Receiver<StoreEvent>,
     notice_rx: std::sync::mpsc::Receiver<String>,
+    ui_cmd_rx: std::sync::mpsc::Receiver<UiCmd>,
     tray_rx: std::sync::mpsc::Receiver<TrayCmd>,
     cache: PathBuf,
-    req_tx: tokio::sync::mpsc::UnboundedSender<RefreshReq>,
-    tray_upd_tx: tokio::sync::mpsc::UnboundedSender<(Option<u8>, Option<f64>)>,
+    cmd_tx: tokio::sync::mpsc::UnboundedSender<PollerCmd>,
+    tray_upd_tx: tokio::sync::mpsc::UnboundedSender<TrayState>,
     app: adw::Application,
-    /// --fake-data mode: never persist fixture numbers to the real cache.
     fake: bool,
 }
 
@@ -59,27 +61,23 @@ fn main() -> glib::ExitCode {
         .application_id("io.github.tamzidpeace.LLMMeter")
         .build();
 
-    // One Ui for the whole process; re-activation (second launch, tray Open)
-    // just presents the existing window instead of duplicating everything.
     let ui = Rc::new(RefCell::new(None::<ui::Ui>));
     let ui_for_activate = Rc::clone(&ui);
 
     app.connect_activate(move |app| {
         if let Some(existing) = ui_for_activate.borrow().as_ref() {
-            existing.show();
+            existing.toggle();
             return;
         }
 
         let config_existed = config_path().exists();
         let cfg = Rc::new(RefCell::new(config::Config::load(&config_path())));
-
-        // Load last-good state; aged snapshots render with stale markers.
         let store = Rc::new(RefCell::new(Store::load_cache(&cache_path())));
 
         let (ev_tx, ev_rx) = std::sync::mpsc::channel::<StoreEvent>();
         let (notice_tx, notice_rx) = std::sync::mpsc::channel::<String>();
-        let (req_tx, req_rx) = tokio::sync::mpsc::unbounded_channel::<RefreshReq>();
-        let req_tx_settings = req_tx.clone();
+        let (ui_cmd_tx, ui_cmd_rx) = std::sync::mpsc::channel::<UiCmd>();
+        let (cmd_tx, cmd_rx) = tokio::sync::mpsc::unbounded_channel::<PollerCmd>();
 
         let rt = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
@@ -93,20 +91,14 @@ fn main() -> glib::ExitCode {
         };
 
         let fake = std::env::args().any(|a| a == "--fake-data");
+        let start_in_tray = std::env::args().any(|a| a == "--tray");
 
         if !fake {
-            let refreshes: BTreeMap<String, Arc<tokio::sync::Notify>> = cfg
-                .borrow()
-                .providers
-                .enabled
-                .iter()
-                .map(|p| (p.clone(), Arc::new(tokio::sync::Notify::new())))
-                .collect();
-
-            // First run: enable providers in codexbar config so aggregated
-            // calls / `serve` behave (design doc ground truth).
             if !config_existed {
                 for p in &cfg.borrow().providers.enabled {
+                    if p == "zai" {
+                        continue;
+                    }
                     let cli = cli.clone();
                     let p = p.clone();
                     rt.spawn(async move {
@@ -123,7 +115,7 @@ fn main() -> glib::ExitCode {
                 jitter: Duration::from_secs(5),
             };
             let providers_enabled = cfg.borrow().providers.enabled.clone();
-            poller::bootstrap(&rt, cli.clone(), &providers_enabled, poller_cfg, refreshes, req_rx, ev_tx);
+            poller::bootstrap(&rt, cli.clone(), &providers_enabled, poller_cfg, cmd_rx, ev_tx);
         } else {
             seed_fake_data(&ev_tx);
         }
@@ -132,33 +124,42 @@ fn main() -> glib::ExitCode {
             config: Rc::clone(&cfg),
             cli,
             handle: rt.handle().clone(),
-            req_tx: req_tx_settings,
+            cmd_tx: cmd_tx.clone(),
+            ui_cmd_tx,
             notice_tx: notice_tx.clone(),
             config_path: config_path(),
             autostart_dir: home_dir().join(".config/autostart"),
         };
-        let ui = Rc::new(RefCell::new(Some(ui::Ui::new(app, &cfg.borrow(), Some(settings_env)))));
+        let built_ui = ui::Ui::new(app, &cfg.borrow(), Some(settings_env), cmd_tx.clone());
+        *ui_for_activate.borrow_mut() = Some(built_ui);
 
-        // Tray: service spawns inside tokio; updates flow through a channel so
-        // the ksni Handle never needs to cross threads.
+        // Initial render from cached store so the window isn't blank on launch.
+        if let Some(u) = ui_for_activate.borrow_mut().as_mut() {
+            u.sync(&store.borrow(), chrono::Utc::now(), &cfg.borrow());
+        }
+
         let (tray_tx, tray_rx) = std::sync::mpsc::channel::<TrayCmd>();
         let (tray_upd_tx, mut tray_upd_rx) =
-            tokio::sync::mpsc::unbounded_channel::<(Option<u8>, Option<f64>)>();
+            tokio::sync::mpsc::unbounded_channel::<TrayState>();
         {
             let tray_tx = tray_tx.clone();
             rt.spawn(async move {
                 let service = TrayService {
                     cmd_tx: tray_tx,
+                    tightest_provider: None,
                     left: None,
                     used_of_tightest: None,
+                    summaries: Vec::new(),
                 };
                 match service.spawn().await {
                     Ok(handle) => {
-                        while let Some((left, used)) = tray_upd_rx.recv().await {
+                        while let Some(st) = tray_upd_rx.recv().await {
                             let _ = handle
                                 .update(move |s: &mut TrayService| {
-                                    s.left = left;
-                                    s.used_of_tightest = used;
+                                    s.tightest_provider = st.tightest_provider;
+                                    s.left = st.left;
+                                    s.used_of_tightest = st.used_of_tightest;
+                                    s.summaries = st.summaries;
                                 })
                                 .await;
                         }
@@ -170,27 +171,62 @@ fn main() -> glib::ExitCode {
             });
         }
 
+        let _ = tray_upd_tx.send(build_tray_state(&store.borrow(), &cfg.borrow(), chrono::Utc::now()));
+
         let ctx = DrainCtx {
-            ui,
+            ui: Rc::clone(&ui_for_activate),
             store,
             cfg,
             ev_rx,
             notice_rx,
+            ui_cmd_rx,
             tray_rx,
             cache: cache_path(),
-            req_tx: req_tx.clone(),
+            cmd_tx: cmd_tx.clone(),
             tray_upd_tx,
             app: app.clone(),
             fake,
         };
+        if !start_in_tray {
+            if let Some(u) = ui_for_activate.borrow().as_ref() {
+                u.show();
+            }
+        }
         show_and_drain(ctx);
 
-        // Long-lived handles live for the process lifetime (v0.1: no graceful
-        // shutdown machinery — quitting ends everything).
-        std::mem::forget((req_tx, rt));
+        std::mem::forget((cmd_tx, rt));
     });
 
     app.run()
+}
+
+fn build_tray_state(store: &Store, cfg: &config::Config, now: chrono::DateTime<chrono::Utc>) -> TrayState {
+    let max_age = 3 * cfg.general.usage_interval_secs;
+    let mut best: Option<(String, u8, f64)> = None;
+    let mut summaries = Vec::new();
+    for p in &cfg.providers.enabled {
+        let name = providers::display_name(p);
+        if let Some(snap) = store.providers.get(p) {
+            if let Some((l, u)) = snap.tightest() {
+                if best.is_none() || l < best.as_ref().unwrap().1 {
+                    best = Some((p.clone(), l, u));
+                }
+                summaries.push((name, format!("{l}% left")));
+            } else if snap.status(now, max_age) == EntryStatus::Errored {
+                summaries.push((name, "unavailable".to_string()));
+            } else {
+                summaries.push((name, "—".to_string()));
+            }
+        } else {
+            summaries.push((name, "pending".to_string()));
+        }
+    }
+    TrayState {
+        tightest_provider: best.as_ref().map(|b| b.0.clone()),
+        left: best.as_ref().map(|b| b.1),
+        used_of_tightest: best.as_ref().map(|b| b.2),
+        summaries,
+    }
 }
 
 fn show_and_drain(ctx: DrainCtx) {
@@ -200,19 +236,15 @@ fn show_and_drain(ctx: DrainCtx) {
         cfg,
         ev_rx,
         notice_rx,
+        ui_cmd_rx,
         tray_rx,
         cache,
-        req_tx,
+        cmd_tx,
         tray_upd_tx,
         app,
         fake,
     } = ctx;
 
-    if let Some(u) = ui.borrow().as_ref() {
-        u.show();
-    }
-
-    // UI-thread drain: apply events + notices + tray commands, sync, cache.
     glib::timeout_add_local(Duration::from_millis(100), move || {
         let mut batch = false;
         loop {
@@ -247,14 +279,29 @@ fn show_and_drain(ctx: DrainCtx) {
             }
         }
         loop {
+            match ui_cmd_rx.try_recv() {
+                Ok(UiCmd::ToggleProvider { provider, enabled }) => {
+                    batch = true;
+                    if let Some(u) = ui.borrow_mut().as_mut() {
+                        if enabled {
+                            u.ensure_page(&provider);
+                        } else {
+                            u.remove_page(&provider);
+                        }
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+        loop {
             match tray_rx.try_recv() {
-                Ok(TrayCmd::Open) => {
+                Ok(TrayCmd::Toggle) => {
                     if let Some(u) = ui.borrow().as_ref() {
-                        u.show();
+                        u.toggle();
                     }
                 }
                 Ok(TrayCmd::RefreshAll) => {
-                    let _ = req_tx.send(RefreshReq { provider: None });
+                    let _ = cmd_tx.send(PollerCmd::Refresh(None));
                 }
                 Ok(TrayCmd::Quit) => {
                     app.quit();
@@ -271,9 +318,8 @@ fn show_and_drain(ctx: DrainCtx) {
                 if let Some(u) = u_ref.as_mut() {
                     u.sync(&s_ref, now, &c_ref);
                 }
-                let _ = tray_upd_tx.send(s_ref.tightest().map(|(l, u)| (Some(l), Some(u))).unwrap_or((None, None)));
+                let _ = tray_upd_tx.send(build_tray_state(&s_ref, &c_ref, now));
             }
-            // Plan Task 8: fake-data mode must never persist fixture numbers.
             if !fake {
                 let s_ref = store.borrow();
                 if let Err(e) = s_ref.save_cache(&cache) {
@@ -297,37 +343,41 @@ fn home_dir() -> PathBuf {
     PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".into()))
 }
 
-/// Load the samples/ fixtures through the same event path live data uses —
-/// lets us develop and verify the UI without touching the real CLI.
 fn seed_fake_data(ev_tx: &std::sync::mpsc::Sender<StoreEvent>) {
     let ag_usage = include_str!("../samples/antigravity.json");
     let ag_cost = include_str!("../samples/antigravity-cost.json");
     let claude_usage = include_str!("../samples/claude.json");
-    let zai_usage = include_str!("../samples/zai.json");
+    let zai_quota = include_str!("../samples/zai-quota-live.json");
+    let zai_cost = include_str!("../samples/zai-model-usage-live.json");
 
-    for (provider, json, usage) in [
-        ("antigravity", ag_usage, true),
-        ("antigravity", ag_cost, false),
-        ("claude", claude_usage, true),
-        ("zai", zai_usage, true),
-    ] {
-        let ev = if usage {
-            match models::parse_usage(json) {
-                Ok(entries) => StoreEvent::Usage { provider: provider.into(), result: Ok(entries) },
-                Err(e) => {
-                    tracing::warn!(error = %e, "fake usage fixture parse failed");
-                    continue;
-                }
-            }
-        } else {
-            match models::parse_cost(json) {
-                Ok(entries) => StoreEvent::Cost { provider: provider.into(), result: Ok(entries) },
-                Err(e) => {
-                    tracing::warn!(error = %e, "fake cost fixture parse failed");
-                    continue;
-                }
-            }
-        };
-        let _ = ev_tx.send(ev);
+    if let Ok(entries) = models::parse_usage(ag_usage) {
+        let _ = ev_tx.send(StoreEvent::Usage {
+            provider: "antigravity".into(),
+            result: Ok(entries),
+        });
+    }
+    if let Ok(entries) = models::parse_cost(ag_cost) {
+        let _ = ev_tx.send(StoreEvent::Cost {
+            provider: "antigravity".into(),
+            result: Ok(entries),
+        });
+    }
+    if let Ok(entries) = models::parse_usage(claude_usage) {
+        let _ = ev_tx.send(StoreEvent::Usage {
+            provider: "claude".into(),
+            result: Ok(entries),
+        });
+    }
+    if let Ok(entries) = zai::parse_quota_response(zai_quota) {
+        let _ = ev_tx.send(StoreEvent::Usage {
+            provider: "zai".into(),
+            result: Ok(entries),
+        });
+    }
+    if let Ok(entries) = zai::parse_cost_responses(None, zai_cost) {
+        let _ = ev_tx.send(StoreEvent::Cost {
+            provider: "zai".into(),
+            result: Ok(entries),
+        });
     }
 }

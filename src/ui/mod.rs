@@ -1,4 +1,5 @@
-//! UI module: tabbed window, provider pages, overview, quota rows, cards.
+//! UI module: borderless CodexBar-style overlay, icon-above-label tab strip,
+//! overview, provider pages, compact quota rows, and error/status cards.
 
 use gtk4 as gtk;
 use gtk::prelude::*;
@@ -10,43 +11,124 @@ pub mod provider_tab;
 pub mod quota;
 pub mod window;
 
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use crate::config::Config;
+use crate::icons;
+use crate::poller::PollerCmd;
+use crate::providers::{accent_rgb, display_name};
 use crate::state::Store;
 
-/// Human tab/page names for known providers; capitalized fallback otherwise.
-pub fn display_name(provider: &str) -> String {
+/// CSS progress bar class per provider accent color.
+pub fn provider_bar_class(provider: &str) -> &'static str {
     match provider {
-        "zai" => "z.ai / GLM".to_string(),
-        "antigravity" => "Antigravity".to_string(),
-        "claude" => "Claude".to_string(),
-        other => {
-            let mut c = other.to_string();
-            if let Some(first) = c.get_mut(..1) {
-                first.make_ascii_uppercase();
-            }
-            c
-        }
+        "zai" => "quota-zai",
+        "antigravity" => "quota-antigravity",
+        "claude" => "quota-claude",
+        "gemini" => "quota-gemini",
+        _ => "quota-ok",
     }
 }
 
-/// App-wide CSS (quota bar colors, dim/italic status text).
+/// App-wide CSS for compact CodexBar-style dark overlay.
 pub const APP_CSS: &str = "
+.overlay-shell {
+  background-color: #1b1b1e;
+  color: #f2f2f5;
+  border: 1px solid alpha(white, 0.14);
+  border-radius: 12px;
+}
+.tab-strip {
+  padding: 6px 6px 5px 6px;
+}
+.tab-btn {
+  padding: 4px 6px 3px 6px;
+  border-radius: 8px;
+  background-color: transparent;
+  color: alpha(white, 0.85);
+  min-width: 64px;
+}
+.tab-btn:hover {
+  background-color: alpha(white, 0.08);
+}
+.tab-btn-active,
+.tab-btn-active:hover {
+  background-color: #0a84ff;
+  color: #ffffff;
+}
+.tab-label {
+  font-size: 10.5px;
+  font-weight: 500;
+}
+.overlay-title {
+  font-size: 13.5px;
+  font-weight: 700;
+}
+.section-caps {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  opacity: 0.62;
+}
+.quota-title {
+  font-size: 12px;
+  font-weight: 600;
+}
+.compact-text {
+  font-size: 11.5px;
+}
+.dim {
+  opacity: 0.62;
+  font-size: 11px;
+}
+.footer-row {
+  padding: 3px 10px;
+  min-height: 26px;
+  font-size: 12px;
+  border-radius: 6px;
+}
+.footer-row:hover {
+  background-color: alpha(white, 0.08);
+}
+.hairline {
+  opacity: 0.25;
+}
+.overview-row {
+  padding: 7px 10px;
+  border-radius: 8px;
+  background-color: alpha(white, 0.04);
+}
+.overview-row:hover {
+  background-color: alpha(white, 0.08);
+}
 .quota-ok progress { background-image: none; background-color: alpha(#2ec27e, 0.9); }
+.quota-antigravity progress { background-image: none; background-color: alpha(#57cc77, 0.92); }
+.quota-zai progress { background-image: none; background-color: alpha(#df5d71, 0.92); }
+.quota-claude progress { background-image: none; background-color: alpha(#d98456, 0.92); }
+.quota-gemini progress { background-image: none; background-color: alpha(#528feb, 0.92); }
 .quota-warn progress { background-image: none; background-color: alpha(#f5c211, 0.95); }
 .quota-critical progress { background-image: none; background-color: alpha(#e01b24, 0.95); }
-.dim { opacity: 0.65; font-size: 85%; }
-.status-dot-ok { color: #2ec27e; }
-.status-dot-warn { color: #f5c211; }
-.status-dot-critical { color: #e01b24; }
-.status-dot-stale { color: #9a9996; }
-.status-dot-error { color: #e01b24; }
-.unpriced-badge {
-  font-size: 75%;
-  border: 1px solid alpha(currentColor, 0.4);
+.status-dot-ok { color: #2ec27e; font-size: 10px; }
+.status-dot-warn { color: #f5c211; font-size: 10px; }
+.status-dot-critical { color: #e01b24; font-size: 10px; }
+.status-dot-stale { color: #9a9996; font-size: 10px; }
+.status-dot-error { color: #e01b24; font-size: 10px; }
+.plan-badge {
+  font-size: 10px;
+  font-weight: 600;
+  border: 1px solid alpha(currentColor, 0.28);
   border-radius: 8px;
-  padding: 1px 8px;
+  padding: 1px 7px;
+  opacity: 0.85;
+}
+.unpriced-badge {
+  font-size: 10px;
+  border: 1px solid alpha(currentColor, 0.35);
+  border-radius: 8px;
+  padding: 1px 6px;
   opacity: 0.8;
 }
 ";
@@ -61,12 +143,78 @@ pub fn load_css() {
     );
 }
 
+fn select_tab_in_strip(
+    stack: &gtk::Stack,
+    tab_buttons: &Rc<RefCell<BTreeMap<String, gtk::Button>>>,
+    name: &str,
+) {
+    if stack.child_by_name(name).is_some() {
+        stack.set_visible_child_name(name);
+    }
+    for (k, btn) in tab_buttons.borrow().iter() {
+        if k == name {
+            btn.add_css_class("tab-btn-active");
+        } else {
+            btn.remove_css_class("tab-btn-active");
+        }
+    }
+}
+
+fn build_tab_button(
+    id: &str,
+    label_text: &str,
+    underline_rgb: Option<(f64, f64, f64)>,
+) -> gtk::Button {
+    let inner = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(2)
+        .halign(gtk::Align::Center)
+        .build();
+
+    let icon = icons::provider_icon_widget(id, 18, None);
+    let lbl = gtk::Label::builder()
+        .label(label_text)
+        .ellipsize(gtk::pango::EllipsizeMode::End)
+        .max_width_chars(12)
+        .halign(gtk::Align::Center)
+        .build();
+    lbl.add_css_class("tab-label");
+
+    inner.append(&icon);
+    inner.append(&lbl);
+
+    let line = gtk::DrawingArea::builder()
+        .content_height(2)
+        .hexpand(true)
+        .margin_top(1)
+        .build();
+    if let Some((r, g, b)) = underline_rgb {
+        line.set_draw_func(move |_da, cr, w, h| {
+            cr.set_source_rgba(r, g, b, 0.95);
+            let _ = cr.rectangle(2.0, 0.0, (w as f64 - 4.0).max(0.0), h as f64);
+            let _ = cr.fill();
+        });
+    }
+    inner.append(&line);
+
+    let btn = gtk::Button::builder()
+        .child(&inner)
+        .hexpand(true)
+        .build();
+    btn.add_css_class("flat");
+    btn.add_css_class("tab-btn");
+    btn
+}
+
 pub struct Ui {
     pub window: adw::Window,
-    pub tab_view: adw::TabView,
+    pub tab_strip: gtk::Box,
+    pub stack: gtk::Stack,
     pub overview: overview::OverviewPage,
     pub settings: Option<crate::settings::SettingsPage>,
-    pub pages: BTreeMap<String, provider_tab::ProviderPage>,
+    pub pages: BTreeMap<String, (provider_tab::ProviderPage, gtk::Widget)>,
+    tab_buttons: Rc<RefCell<BTreeMap<String, gtk::Button>>>,
+    last_shown: Rc<Cell<Option<Instant>>>,
 }
 
 impl Ui {
@@ -74,31 +222,128 @@ impl Ui {
         app: &adw::Application,
         cfg: &Config,
         settings_env: Option<crate::settings::SettingsEnv>,
+        cmd_tx: tokio::sync::mpsc::UnboundedSender<PollerCmd>,
     ) -> Self {
         load_css();
-        let (window, tab_view) = window::build(app);
+        let window::OverlayWindowParts {
+            window,
+            tab_strip,
+            stack,
+            refresh_btn,
+            settings_btn,
+            quit_btn,
+        } = window::build(app);
 
-        let overview = overview::OverviewPage::new();
-        let overview_tab = tab_view.append(overview.root());
-        overview_tab.set_title("Overview");
+        let last_shown: Rc<Cell<Option<Instant>>> = Rc::new(Cell::new(None));
+        let tab_buttons: Rc<RefCell<BTreeMap<String, gtk::Button>>> =
+            Rc::new(RefCell::new(BTreeMap::new()));
+
+        // Auto-dismiss overlay when focus leaves (with 250ms Wayland spawn grace).
+        let shown_for_focus = Rc::clone(&last_shown);
+        window.connect_is_active_notify(move |w| {
+            if !w.is_active() && w.is_visible() {
+                let recent = shown_for_focus
+                    .get()
+                    .map(|t| t.elapsed() < Duration::from_millis(250))
+                    .unwrap_or(false);
+                if !recent {
+                    w.set_visible(false);
+                }
+            }
+        });
+
+        let cmd_for_btn = cmd_tx.clone();
+        refresh_btn.connect_clicked(move |_| {
+            let _ = cmd_for_btn.send(PollerCmd::Refresh(None));
+        });
+
+        let stack_for_set = stack.clone();
+        let btns_for_set = Rc::clone(&tab_buttons);
+        settings_btn.connect_clicked(move |_| {
+            select_tab_in_strip(&stack_for_set, &btns_for_set, "settings");
+        });
+
+        let app_for_quit = app.clone();
+        quit_btn.connect_clicked(move |_| {
+            app_for_quit.quit();
+        });
+
+        let stack_for_overview = stack.clone();
+        let btns_for_overview = Rc::clone(&tab_buttons);
+        let on_select: Rc<dyn Fn(&str)> = Rc::new(move |provider: &str| {
+            select_tab_in_strip(&stack_for_overview, &btns_for_overview, provider);
+        });
+
+        let overview = overview::OverviewPage::new(on_select);
+        stack.add_named(overview.root(), Some("overview"));
+        let ov_btn = build_tab_button("overview", "Overview", None);
+        let stack_ov = stack.clone();
+        let btns_ov = Rc::clone(&tab_buttons);
+        ov_btn.connect_clicked(move |_| {
+            select_tab_in_strip(&stack_ov, &btns_ov, "overview");
+        });
+        tab_strip.append(&ov_btn);
+        tab_buttons.borrow_mut().insert("overview".into(), ov_btn);
 
         let mut ui = Self {
-            window,
-            tab_view,
+            window: window.clone(),
+            tab_strip,
+            stack: stack.clone(),
             overview,
             settings: None,
             pages: BTreeMap::new(),
+            tab_buttons: Rc::clone(&tab_buttons),
+            last_shown,
         };
+
         for p in &cfg.providers.enabled {
             ui.ensure_page(p);
         }
-        // Settings tab lands after the provider tabs (plan Task 10).
+
         if let Some(env) = settings_env {
             let page = crate::settings::build_settings_page(env);
-            let tab = ui.tab_view.append(page.widget());
-            tab.set_title("Settings");
+            stack.add_named(page.widget(), Some("settings"));
             ui.settings = Some(page);
+            settings_btn.set_visible(true);
+        } else {
+            settings_btn.set_visible(false);
         }
+
+        select_tab_in_strip(&stack, &tab_buttons, "overview");
+
+        // Keyboard shortcuts: Escape hide, Ctrl+R refresh all, Ctrl+, settings, Ctrl+Q quit.
+        let key_ctrl = gtk::EventControllerKey::new();
+        let cmd_for_key = cmd_tx;
+        let stack_for_key = stack;
+        let btns_for_key = tab_buttons;
+        let win_for_key = window.clone();
+        let app_for_key = app.clone();
+        key_ctrl.connect_key_pressed(move |_, key, _keycode, state| {
+            if key == gtk::gdk::Key::Escape {
+                win_for_key.set_visible(false);
+                return gtk::glib::Propagation::Stop;
+            }
+            if state.contains(gtk::gdk::ModifierType::CONTROL_MASK) {
+                match key {
+                    gtk::gdk::Key::r | gtk::gdk::Key::R => {
+                        let _ = cmd_for_key.send(PollerCmd::Refresh(None));
+                        return gtk::glib::Propagation::Stop;
+                    }
+                    gtk::gdk::Key::comma => {
+                        select_tab_in_strip(&stack_for_key, &btns_for_key, "settings");
+                        return gtk::glib::Propagation::Stop;
+                    }
+                    gtk::gdk::Key::q | gtk::gdk::Key::Q => {
+                        app_for_key.quit();
+                        return gtk::glib::Propagation::Stop;
+                    }
+                    _ => {}
+                }
+            }
+            gtk::glib::Propagation::Proceed
+        });
+        window.add_controller(key_ctrl);
+
         ui
     }
 
@@ -107,19 +352,49 @@ impl Ui {
             return;
         }
         let page = provider_tab::ProviderPage::new(provider);
-        let tab = self.tab_view.append(page.root());
-        tab.set_title(&display_name(provider));
-        self.pages.insert(provider.to_string(), page);
+        let widget: gtk::Widget = page.root().clone().upcast();
+        self.stack.add_named(&widget, Some(provider));
+
+        let btn = build_tab_button(
+            provider,
+            &display_name(provider),
+            Some(accent_rgb(provider)),
+        );
+        let stack_c = self.stack.clone();
+        let btns_c = Rc::clone(&self.tab_buttons);
+        let prov = provider.to_string();
+        btn.connect_clicked(move |_| {
+            select_tab_in_strip(&stack_c, &btns_c, &prov);
+        });
+        self.tab_strip.append(&btn);
+        self.tab_buttons.borrow_mut().insert(provider.to_string(), btn);
+        self.pages.insert(provider.to_string(), (page, widget));
     }
 
-    /// Push the whole store into every page + the overview (the glib receiver
-    /// calls this after each event batch).
+    pub fn remove_page(&mut self, provider: &str) {
+        if self.stack.visible_child_name().as_deref() == Some(provider) {
+            select_tab_in_strip(&self.stack, &self.tab_buttons, "overview");
+        }
+        if let Some(btn) = self.tab_buttons.borrow_mut().remove(provider) {
+            self.tab_strip.remove(&btn);
+        }
+        if let Some((_page, widget)) = self.pages.remove(provider) {
+            self.stack.remove(&widget);
+        }
+    }
+
+    /// Push the whole store into every enabled page + the overview.
     pub fn sync(&mut self, store: &Store, now: chrono::DateTime<chrono::Utc>, cfg: &Config) {
-        // Design doc: stale = older than 3x the usage interval.
         let max_age = 3 * cfg.general.usage_interval_secs;
-        for (provider, snap) in &store.providers {
+        for provider in &cfg.providers.enabled {
             self.ensure_page(provider);
-            if let Some(page) = self.pages.get_mut(provider) {
+        }
+        for (provider, snap) in &store.providers {
+            if !cfg.providers.enabled.iter().any(|p| p == provider) {
+                continue;
+            }
+            self.ensure_page(provider);
+            if let Some((page, _widget)) = self.pages.get_mut(provider) {
                 page.apply(
                     snap,
                     now,
@@ -129,11 +404,18 @@ impl Ui {
                 );
             }
         }
-        self.overview.apply(store, now, cfg.general.warn_percent, cfg.general.critical_percent, max_age);
+        self.overview.apply(
+            store,
+            &cfg.providers.enabled,
+            now,
+            cfg.general.warn_percent,
+            cfg.general.critical_percent,
+            max_age,
+        );
     }
 
     pub fn mark_refreshing(&mut self, provider: &str) {
-        if let Some(page) = self.pages.get_mut(provider) {
+        if let Some((page, _widget)) = self.pages.get_mut(provider) {
             page.set_refreshing();
         }
     }
@@ -145,6 +427,19 @@ impl Ui {
     }
 
     pub fn show(&self) {
+        self.last_shown.set(Some(Instant::now()));
         self.window.present();
+    }
+
+    pub fn hide(&self) {
+        self.window.set_visible(false);
+    }
+
+    pub fn toggle(&self) {
+        if self.window.is_visible() {
+            self.hide();
+        } else {
+            self.show();
+        }
     }
 }

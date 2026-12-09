@@ -1,0 +1,25 @@
+# Changelog
+
+All notable changes to **LLM Meter** are documented in this file.
+
+## [v0.2.0-beta.1] - 2026-12-09
+
+### Added
+- **Borderless CodexBar-style Overlay UI** (`356×660`): undecorated dark shell with top icon-above-label tab strip (`Overview` + enabled providers with colored accent underlines), crossfade stack, compact menu footer (`Refresh`, `Settings…`, `Quit`), `Esc` / outside-focus auto-dismiss, and `--tray` silent startup flag.
+- **Cairo Vector Logos** (`src/icons.rs`): crisp vector logos for all 9 curated providers (`antigravity`, `zai`, `claude`, `gemini`, `codex`, `cursor`, `copilot`, `openrouter`, `deepseek`) plus `overview` and `settings`.
+- **Readable Top-Bar `[Logo] 85%` Indicator**: enabled `ksni` `ayatana` feature (`XAyatanaLabel` + `XAyatanaLabelGuide`) paired with a `64×64` centered white provider logo and bottom-right status dot; middle-click, double-click, and menu `"Open / Hide Overlay"` toggle visibility.
+- **Native Rust `z.ai / GLM` Client** (`src/zai.rs`): direct HTTPS client against `api.z.ai` monitor endpoints for 5-hour + MCP quotas, `QUOTA DETAILS` (`Token quota`, `MCP quota`, `search-prime`, `web-reader`, `zread`), 24h **Hourly Tokens** chart, and 30d daily chart — eliminating upstream CLI segfaults.
+- **Curated Provider Registry & Live Toggles** (`src/providers.rs`): 4 core providers (`antigravity`, `zai`, `claude`, `gemini`) enabled by default plus 5 popular providers (`codex`, `cursor`, `copilot`, `openrouter`, `deepseek`) toggleable live in Settings without restart.
+- **Token & AI Cost Radar** (`src/pricing.rs`, `src/models.rs`, `src/chart.rs`): Overview 30-day spend & token summary card, `Today` / `30d` / `30d tokens` / `Requests` grid, public API USD fallback estimator, rolling `Recent windows`, `Projects · 30d`, interactive hover charts (`64px` compact height), and custom `6px` quota bars with vertical pace-marker ticks.
+- **Documentation**: `docs/INSTALL.md`, `docs/PROVIDERS.md`, `docs/CONFIGURATION.md`, `docs/TROUBLESHOOTING.md`, and updated `README.md`.
+
+### Fixed
+- **z.ai Overview Accuracy**: `ProviderSnapshot::headline_windows` excludes auxiliary `MCP` windows when a primary token quota exists, so Overview and the top-bar badge reflect `5-hour` token quota instead of `MCP 0% left`.
+- **Antigravity Duplicate Quota Rows**: deduplicates `primary`/`secondary` windows against `extra_rate_windows`.
+- **Concurrent Pollers**: `usage` and `cost` poll concurrently via `tokio::join!` so slow/unauthenticated usage probes do not block local cost & project rendering.
+- **GTK Startup Cleanliness**: escaped `&` in Settings group description (`Pango` warning) and updated default `config.toml` seeding.
+
+## [v0.1.0] - 2026-12-09
+
+### Added
+- Initial GTK4/libadwaita prototype wrapping `codexbar` CLI JSON output with basic `TabView` window, 30-day chart, Settings tab, and `ksni` tray icon.

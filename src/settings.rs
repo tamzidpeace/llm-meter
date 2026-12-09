@@ -11,10 +11,15 @@ use std::rc::Rc;
 
 use crate::cli::Cli;
 use crate::config::Config;
-use crate::poller::RefreshReq;
+use crate::poller::PollerCmd;
+use crate::providers::CURATED_PROVIDERS;
 
-/// Exact desktop-entry text for autostart (identical content for the launcher
-/// entry; install.sh writes its own copy with the substituted path).
+#[derive(Debug, Clone)]
+pub enum UiCmd {
+    ToggleProvider { provider: String, enabled: bool },
+}
+
+/// Exact desktop-entry text for autostart.
 pub fn autostart_desktop_contents(exec: &str) -> String {
     format!(
         "[Desktop Entry]\nType=Application\nName=LLM Meter\nExec={exec}\nIcon=llm-meter\nTerminal=false\nCategories=Development;Monitor;\nX-GNOME-UsesNotifications=false\n"
@@ -42,7 +47,8 @@ pub struct SettingsEnv {
     pub config: Rc<RefCell<Config>>,
     pub cli: Cli,
     pub handle: tokio::runtime::Handle,
-    pub req_tx: tokio::sync::mpsc::UnboundedSender<RefreshReq>,
+    pub cmd_tx: tokio::sync::mpsc::UnboundedSender<PollerCmd>,
+    pub ui_cmd_tx: std::sync::mpsc::Sender<UiCmd>,
     pub notice_tx: std::sync::mpsc::Sender<String>,
     pub config_path: PathBuf,
     pub autostart_dir: PathBuf,
@@ -62,7 +68,6 @@ impl SettingsPage {
 
     pub fn set_notice(&self, text: &str) {
         self.notice.set_label(text);
-        // Any notice means the save task finished (success or failure).
         self.save_btn.set_sensitive(true);
         if text.starts_with("API key saved") {
             self.key_row.set_text("");
@@ -73,40 +78,56 @@ impl SettingsPage {
 pub fn build_settings_page(env: SettingsEnv) -> SettingsPage {
     let page = adw::PreferencesPage::new();
 
-    // --- Providers ---
+    // --- Providers (Core + Popular, live toggle) ---
     let providers_group = adw::PreferencesGroup::new();
     providers_group.set_title("Providers");
-    providers_group.set_description(Some("Toggles apply on next launch."));
+    providers_group.set_description(Some(
+        "Core and popular AI providers. Toggles apply immediately.",
+    ));
     {
         let config = env.config.clone();
-        let known = ["zai", "antigravity", "claude"];
-        for name in known {
+        for meta in CURATED_PROVIDERS {
             let row = adw::SwitchRow::builder()
-                .title(crate::ui::display_name(name))
+                .title(meta.display_name)
+                .subtitle(if meta.core { "Core" } else { "Popular" })
                 .build();
             let enabled = config
                 .borrow()
                 .providers
                 .enabled
                 .iter()
-                .any(|p| p == name);
+                .any(|p| p == meta.id);
             row.set_active(enabled);
 
             let config = config.clone();
             let env_cfg_path = env.config_path.clone();
+            let cmd_tx = env.cmd_tx.clone();
+            let ui_cmd_tx = env.ui_cmd_tx.clone();
+            let id = meta.id;
             row.connect_active_notify(move |row| {
                 let on = row.is_active();
-                let mut cfg = config.borrow_mut();
-                if on {
-                    if !cfg.providers.enabled.iter().any(|p| p == name) {
-                        cfg.providers.enabled.push(name.to_string());
+                {
+                    let mut cfg = config.borrow_mut();
+                    if on {
+                        if !cfg.providers.enabled.iter().any(|p| p == id) {
+                            cfg.providers.enabled.push(id.to_string());
+                        }
+                    } else {
+                        cfg.providers.enabled.retain(|p| p != id);
                     }
+                    if let Err(e) = cfg.save(&env_cfg_path) {
+                        tracing::warn!(error = %e, "config save failed");
+                    }
+                }
+                if on {
+                    let _ = cmd_tx.send(PollerCmd::Enable(id.to_string()));
                 } else {
-                    cfg.providers.enabled.retain(|p| p != name);
+                    let _ = cmd_tx.send(PollerCmd::Disable(id.to_string()));
                 }
-                if let Err(e) = cfg.save(&env_cfg_path) {
-                    tracing::warn!(error = %e, "config save failed");
-                }
+                let _ = ui_cmd_tx.send(UiCmd::ToggleProvider {
+                    provider: id.to_string(),
+                    enabled: on,
+                });
             });
             providers_group.add(&row);
         }
@@ -115,17 +136,21 @@ pub fn build_settings_page(env: SettingsEnv) -> SettingsPage {
 
     // --- z.ai API key ---
     let zai_group = adw::PreferencesGroup::new();
-    zai_group.set_title("z.ai");
+    zai_group.set_title("z.ai / GLM");
     zai_group.set_description(Some(
-        "Key is piped to `codexbar config set-api-key --stdin` — never stored by LLM Meter.",
+        "Saved to ~/.config/llm-meter/secrets.toml (0600) and synced to codexbar.",
     ));
 
     let key_row = adw::PasswordEntryRow::new();
     key_row.set_title("API key");
     zai_group.add(&key_row);
 
+    let initial_status = match crate::zai::key_source() {
+        Some(src) => format!("API key detected ({src})"),
+        None => "Not configured".to_string(),
+    };
     let notice = gtk::Label::builder()
-        .label("")
+        .label(&initial_status)
         .halign(gtk::Align::Start)
         .wrap(true)
         .build();
@@ -142,7 +167,7 @@ pub fn build_settings_page(env: SettingsEnv) -> SettingsPage {
     {
         let cli = env.cli.clone();
         let handle = env.handle.clone();
-        let req_tx = env.req_tx.clone();
+        let cmd_tx = env.cmd_tx.clone();
         let notice_tx = env.notice_tx.clone();
 
         let btn_in_closure = save_btn.clone();
@@ -153,25 +178,22 @@ pub fn build_settings_page(env: SettingsEnv) -> SettingsPage {
                 let _ = notice_tx.send("Enter a key first.".into());
                 return;
             }
-            key_in_closure.set_text(""); // captured above; never echoed back to screen
-            btn_in_closure.set_sensitive(false); // stays disabled until the result notice
+            key_in_closure.set_text("");
+            btn_in_closure.set_sensitive(false);
             let _ = notice_tx.send("Saving key…".into());
 
             let cli = cli.clone();
-            let req_tx = req_tx.clone();
+            let cmd_tx = cmd_tx.clone();
             let notice_tx = notice_tx.clone();
-            // The key moves into this task and is dropped when done — it is
-            // never cloned, logged, or written to disk by our process.
             handle.spawn(async move {
-                let result = cli.set_api_key("zai", &key).await;
+                let save_res = crate::zai::save_api_key(&key);
+                // Best-effort sync into codexbar config as well.
+                let _ = cli.set_api_key("zai", &key).await;
+                let _ = cli.enable("zai").await;
                 drop(key);
-                match result {
+                match save_res {
                     Ok(()) => {
-                        if let Err(e) = cli.enable("zai").await {
-                            tracing::warn!(error = %e, "codexbar config enable zai failed");
-                        }
-                        // The forwarder notifies zai's poller — no second notify.
-                        let _ = req_tx.send(RefreshReq { provider: Some("zai".into()) });
+                        let _ = cmd_tx.send(PollerCmd::Refresh(Some("zai".into())));
                         let _ = notice_tx.send("API key saved — refreshing z.ai…".into());
                     }
                     Err(e) => {
@@ -246,7 +268,12 @@ pub fn build_settings_page(env: SettingsEnv) -> SettingsPage {
     }
     page.add(&general_group);
 
-    SettingsPage { page, notice, save_btn, key_row }
+    SettingsPage {
+        page,
+        notice,
+        save_btn,
+        key_row,
+    }
 }
 
 #[cfg(test)]
@@ -280,7 +307,7 @@ mod tests {
         set_autostart(&dir, "/x", true).unwrap();
         set_autostart(&dir, "/x", false).unwrap();
         assert!(!dir.join("llm-meter.desktop").exists());
-        set_autostart(&dir, "/x", false).unwrap(); // second call still Ok
+        set_autostart(&dir, "/x", false).unwrap();
     }
 
     #[test]

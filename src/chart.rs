@@ -1,15 +1,22 @@
-//! Daily-token chart (Cairo, last ≤30 days) + per-model breakdown rows —
-//! the piece the official CodexBar Linux UI is missing.
+//! Hourly & Daily token charts (Cairo, rounded bars + hover readout) and
+//! per-model breakdown rows with optional USD cost.
 
 use gtk4 as gtk;
 use gtk::glib;
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
-use crate::fmt::fmt_tokens;
-use crate::models::{aggregate_models, CostEntry, DailyCost};
+use crate::fmt::{fmt_tokens, fmt_usd};
+use crate::models::{aggregate_models_with_cost, CostEntry, DailyCost, HourlyPoint, ModelBreakdown};
+use crate::pricing::estimate_daily_cost;
 use gtk::{Accessible, Buildable, ConstraintTarget};
+
+#[derive(Debug, Clone)]
+pub struct BarPoint {
+    pub value: u64,
+    pub hover_text: String,
+}
 
 glib::wrapper! {
     pub struct DailyTokenChart(ObjectSubclass<ChartImp>)
@@ -18,12 +25,15 @@ glib::wrapper! {
 }
 
 impl DailyTokenChart {
-    /// `readout` gets "Dec 9 · 2.5M · gemini-4-hydrogen" on hover.
-    pub fn new(readout: gtk::Label) -> Self {
+    pub fn new(readout: gtk::Label, accent: (f64, f64, f64)) -> Self {
         let obj: Self = glib::Object::builder().build();
-        obj.set_height_request(120);
+        obj.set_height_request(64);
         obj.set_hexpand(true);
-        obj.imp().readout.borrow_mut().replace(readout);
+        readout.set_label("Hover a bar for details");
+        let imp = obj.imp();
+        imp.readout.borrow_mut().replace(readout);
+        imp.accent.set(accent);
+        imp.hovered.set(None);
 
         let weak = obj.downgrade();
         let controller = gtk::EventControllerMotion::new();
@@ -43,35 +53,75 @@ impl DailyTokenChart {
     }
 
     pub fn set_daily(&self, daily: &[DailyCost]) {
-        let imp = self.imp();
-        *imp.data.borrow_mut() = daily
+        let pts = daily
             .iter()
-            .map(|d| DailyPoint {
-                date: d.date,
-                tokens: d.total_tokens,
-                top_model: d
+            .map(|d| {
+                let top_model = d
                     .model_breakdowns
                     .iter()
                     .max_by_key(|m| m.total_tokens)
-                    .map(|m| m.model_name.clone())
-                    .unwrap_or_default(),
+                    .map(|m| m.model_name.as_str())
+                    .unwrap_or("");
+                let mut parts = vec![
+                    d.date.format("%b %-d").to_string(),
+                    fmt_tokens(d.total_tokens),
+                ];
+                if let Some(c) = estimate_daily_cost(d) {
+                    parts.push(fmt_usd(c));
+                }
+                if !top_model.is_empty() {
+                    parts.push(top_model.to_string());
+                }
+                BarPoint {
+                    value: d.total_tokens,
+                    hover_text: parts.join(" · "),
+                }
             })
             .collect();
+        self.set_points(pts);
+    }
+
+    pub fn set_hourly(&self, hourly: &[HourlyPoint]) {
+        let pts = hourly
+            .iter()
+            .map(|h| {
+                let mut parts = vec![h.label.clone(), fmt_tokens(h.tokens)];
+                if h.requests > 0 {
+                    parts.push(format!("{} reqs", h.requests));
+                }
+                BarPoint {
+                    value: h.tokens,
+                    hover_text: parts.join(" · "),
+                }
+            })
+            .collect();
+        self.set_points(pts);
+    }
+
+    pub fn set_points(&self, pts: Vec<BarPoint>) {
+        let imp = self.imp();
+        *imp.data.borrow_mut() = pts;
+        imp.hovered.set(None);
         self.queue_draw();
     }
 }
 
-#[derive(Debug, Clone)]
-struct DailyPoint {
-    date: chrono::NaiveDate,
-    tokens: u64,
-    top_model: String,
+pub struct ChartImp {
+    data: RefCell<Vec<BarPoint>>,
+    readout: RefCell<Option<gtk::Label>>,
+    accent: Cell<(f64, f64, f64)>,
+    hovered: Cell<Option<usize>>,
 }
 
-#[derive(Default)]
-pub struct ChartImp {
-    data: RefCell<Vec<DailyPoint>>,
-    readout: RefCell<Option<gtk::Label>>,
+impl Default for ChartImp {
+    fn default() -> Self {
+        Self {
+            data: RefCell::new(Vec::new()),
+            readout: RefCell::new(None),
+            accent: Cell::new((0.22, 0.47, 0.85)),
+            hovered: Cell::new(None),
+        }
+    }
 }
 
 #[glib::object_subclass]
@@ -100,27 +150,63 @@ impl WidgetImpl for ChartImp {
         if data.is_empty() {
             return;
         }
-        let max = data.iter().map(|d| d.tokens).max().unwrap_or(1).max(1) as f64;
+        let max = data.iter().map(|d| d.value).max().unwrap_or(1).max(1) as f64;
         let slot = w / data.len() as f64;
-        let bar_w = (slot * 0.7).max(1.0);
-        let accent: (f64, f64, f64) = (0.22, 0.47, 0.85);
+        let bar_w = (slot * 0.72).max(2.0);
+        let accent = self.accent.get();
+        let hovered = self.hovered.get();
 
         for (i, d) in data.iter().enumerate() {
-            let frac = d.tokens as f64 / max;
-            let bh = (h - 8.0) * frac;
             let x = i as f64 * slot + (slot - bar_w) / 2.0;
-            let y = h - bh;
-            // Today's bar is brighter than history.
-            let (r, g, b) = if i == data.len() - 1 {
-                (accent.0 + 0.15, accent.1 + 0.1, accent.2 + 0.05)
+            let frac = d.value as f64 / max;
+            let bh = if d.value == 0 {
+                2.5
             } else {
-                accent
+                ((h - 8.0) * frac).max(4.0)
             };
-            cr.set_source_rgb(r.min(1.0), g.min(1.0), b.min(1.0));
-            cr.rectangle(x, y, bar_w, bh);
+            let y = h - bh;
+
+            let is_active = hovered == Some(i) || (hovered.is_none() && i == data.len() - 1);
+            if d.value == 0 {
+                cr.set_source_rgba(accent.0, accent.1, accent.2, 0.28);
+            } else if is_active {
+                cr.set_source_rgb(
+                    (accent.0 + 0.12).min(1.0),
+                    (accent.1 + 0.12).min(1.0),
+                    (accent.2 + 0.12).min(1.0),
+                );
+            } else {
+                cr.set_source_rgba(accent.0, accent.1, accent.2, 0.78);
+            }
+
+            let radius = (bar_w / 2.0).min(3.5).min(bh / 2.0);
+            rounded_top_bar(&cr, x, y, bar_w, bh, radius);
             let _ = cr.fill();
         }
     }
+}
+
+fn rounded_top_bar(
+    cr: &gtk::cairo::Context,
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    r: f64,
+) {
+    if r <= 0.5 {
+        cr.rectangle(x, y, w, h);
+        return;
+    }
+    let pi = std::f64::consts::PI;
+    cr.new_sub_path();
+    cr.move_to(x, y + h);
+    cr.line_to(x, y + r);
+    cr.arc(x + r, y + r, r, pi, 1.5 * pi);
+    cr.line_to(x + w - r, y);
+    cr.arc(x + w - r, y + r, r, 1.5 * pi, 2.0 * pi);
+    cr.line_to(x + w, y + h);
+    cr.close_path();
 }
 
 impl ChartImp {
@@ -134,53 +220,65 @@ impl ChartImp {
             return;
         }
         let slot = w / data.len() as f64;
-        let idx = ((x / slot) as usize).min(data.len() - 1);
-        let d = &data[idx];
+        let idx = ((x / slot).floor().max(0.0) as usize).min(data.len() - 1);
+        if self.hovered.get() != Some(idx) {
+            self.hovered.set(Some(idx));
+            self.obj().queue_draw();
+        }
         if let Some(label) = self.readout.borrow().as_ref() {
-            label.set_label(&format!(
-                "{} · {} · {}",
-                d.date.format("%b %-d"),
-                fmt_tokens(d.tokens),
-                d.top_model
-            ));
+            label.set_label(&data[idx].hover_text);
         }
     }
 
     fn clear_readout(&self) {
+        if self.hovered.get().is_some() {
+            self.hovered.set(None);
+            self.obj().queue_draw();
+        }
         if let Some(label) = self.readout.borrow().as_ref() {
-            label.set_label("");
+            label.set_label("Hover a bar for details");
         }
     }
 }
 
-/// Per-model totals across the 30-day window, sorted by tokens (desc).
-pub fn model_breakdown_rows(entries: &[CostEntry]) -> gtk::Box {
-    let models = aggregate_models(entries);
-
+/// Per-model totals with optional cost, sorted by tokens desc.
+pub fn model_breakdown_rows_list(
+    models: &[(String, u64, Option<f64>)],
+    heading: &str,
+    bar_class: &str,
+) -> gtk::Box {
     let box_ = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .spacing(4)
         .margin_top(4)
         .build();
 
-    let header = gtk::Label::builder()
-        .label("Models · 30d")
-        .halign(gtk::Align::Start)
-        .build();
-    header.add_css_class("dim");
-    box_.append(&header);
+    if !heading.is_empty() {
+        let header = gtk::Label::builder()
+            .label(heading)
+            .halign(gtk::Align::Start)
+            .build();
+        header.add_css_class("section-caps");
+        box_.append(&header);
+    }
 
-    let max = models.first().map(|(_, t)| *t).unwrap_or(1).max(1) as f64;
-    for (name, tokens) in &models {
+    let max = models.first().map(|(_, t, _)| *t).unwrap_or(1).max(1) as f64;
+    for (name, tokens, cost) in models {
         let row = gtk::Box::builder().spacing(8).build();
         let label = gtk::Label::builder()
             .label(name)
             .halign(gtk::Align::Start)
             .ellipsize(gtk::pango::EllipsizeMode::End)
             .build();
+        label.add_css_class("compact-text");
         row.append(&label);
+
+        let right_text = match cost {
+            Some(c) if *c > 0.0 => format!("{} · {}", fmt_tokens(*tokens), fmt_usd(*c)),
+            _ => fmt_tokens(*tokens),
+        };
         let count = gtk::Label::builder()
-            .label(&fmt_tokens(*tokens))
+            .label(&right_text)
             .halign(gtk::Align::End)
             .hexpand(true)
             .build();
@@ -190,7 +288,7 @@ pub fn model_breakdown_rows(entries: &[CostEntry]) -> gtk::Box {
 
         let bar = gtk::ProgressBar::new();
         bar.set_fraction(*tokens as f64 / max);
-        bar.add_css_class("quota-ok");
+        bar.add_css_class(bar_class);
         box_.append(&bar);
     }
 
@@ -200,10 +298,42 @@ pub fn model_breakdown_rows(entries: &[CostEntry]) -> gtk::Box {
     box_
 }
 
+/// Convenience wrapper for `CostEntry` daily model breakdowns.
+pub fn model_breakdown_rows(entries: &[CostEntry], bar_class: &str) -> gtk::Box {
+    let models = aggregate_models_with_cost(entries);
+    model_breakdown_rows_list(&models, "Models · 30d", bar_class)
+}
+
+/// Convenience wrapper for `ModelBreakdown` slices (e.g. hourly z.ai summary).
+pub fn model_summary_rows(models: &[ModelBreakdown]) -> gtk::Box {
+    let box_ = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(2)
+        .build();
+    for m in models {
+        let row = gtk::Box::builder().spacing(8).build();
+        let name = gtk::Label::builder()
+            .label(&m.model_name)
+            .halign(gtk::Align::Start)
+            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .build();
+        name.add_css_class("compact-text");
+        let val = gtk::Label::builder()
+            .label(&fmt_tokens(m.total_tokens))
+            .halign(gtk::Align::End)
+            .hexpand(true)
+            .build();
+        val.add_css_class("quota-title");
+        row.append(&name);
+        row.append(&val);
+        box_.append(&row);
+    }
+    box_
+}
+
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::models::parse_cost;
+    use crate::models::{aggregate_models, parse_cost};
 
     #[test]
     fn aggregate_models_sums_per_model() {
@@ -224,5 +354,4 @@ mod tests {
         let got = aggregate_models(&entries);
         assert_eq!(got, vec![("b".to_string(), 800), ("a".to_string(), 200)]);
     }
-
 }

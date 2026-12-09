@@ -4,7 +4,7 @@
 //! Unknown JSON fields are ignored on purpose so upstream additions don't break parsing.
 
 use chrono::{DateTime, NaiveDate, Utc};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -48,6 +48,17 @@ pub struct Usage {
     pub identity: Option<serde_json::Value>,
     #[serde(default)]
     pub plan_name: Option<String>,
+    #[serde(default)]
+    pub quota_details: Vec<QuotaDetail>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuotaDetail {
+    pub label: String,
+    pub value: String,
+    #[serde(default)]
+    pub subtext: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, serde::Serialize)]
@@ -85,6 +96,55 @@ pub struct ErrorInfo {
 
 #[derive(Debug, Clone, PartialEq, Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct HourlyPoint {
+    pub label: String,
+    #[serde(default)]
+    pub tokens: u64,
+    #[serde(default)]
+    pub requests: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectCost {
+    #[serde(default)]
+    pub path: Option<String>,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub daily: Vec<DailyCost>,
+    #[serde(default)]
+    pub model_breakdowns: Vec<ModelBreakdown>,
+}
+
+impl ProjectCost {
+    pub fn display_name(&self) -> String {
+        if let Some(n) = self.name.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            return n.to_string();
+        }
+        if let Some(p) = self.path.as_deref() {
+            if let Some(base) = std::path::Path::new(p).file_name().and_then(|s| s.to_str()) {
+                if !base.is_empty() {
+                    return base.to_string();
+                }
+            }
+            return p.to_string();
+        }
+        "Unknown project".to_string()
+    }
+
+    pub fn total_tokens(&self) -> u64 {
+        let daily_sum: u64 = self.daily.iter().map(|d| d.total_tokens).sum();
+        if daily_sum > 0 {
+            daily_sum
+        } else {
+            self.model_breakdowns.iter().map(|m| m.total_tokens).sum()
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CostEntry {
     #[serde(default)]
     pub daily: Vec<DailyCost>,
@@ -100,8 +160,22 @@ pub struct CostEntry {
     pub updated_at: Option<DateTime<Utc>>,
     #[serde(default)]
     pub session_tokens: Option<u64>,
+    #[serde(rename = "sessionCostUSD", default)]
+    pub session_cost_usd: Option<f64>,
+    #[serde(rename = "last30DaysCostUSD", default)]
+    pub last30_days_cost_usd: Option<f64>,
     #[serde(default)]
     pub history_days: Option<u32>,
+    #[serde(default)]
+    pub projects: Vec<ProjectCost>,
+    #[serde(default)]
+    pub hourly: Vec<HourlyPoint>,
+    #[serde(default)]
+    pub hourly_models: Vec<ModelBreakdown>,
+    #[serde(default)]
+    pub daily_models: Vec<ModelBreakdown>,
+    #[serde(default)]
+    pub total_requests: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, serde::Serialize)]
@@ -121,6 +195,10 @@ pub struct DailyCost {
     pub reasoning_tokens: u64,
     #[serde(default)]
     pub model_breakdowns: Vec<ModelBreakdown>,
+    #[serde(default)]
+    pub total_cost: Option<f64>,
+    #[serde(default)]
+    pub requests: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, serde::Serialize)]
@@ -128,6 +206,8 @@ pub struct DailyCost {
 pub struct ModelBreakdown {
     pub model_name: String,
     pub total_tokens: u64,
+    #[serde(default)]
+    pub cost: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, serde::Serialize)]
@@ -147,6 +227,8 @@ pub struct Totals {
     pub reasoning_tokens: Option<u64>,
     #[serde(default)]
     pub coverage: Option<Coverage>,
+    #[serde(default)]
+    pub total_cost: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, serde::Serialize)]
@@ -168,15 +250,56 @@ impl UsageEntry {
         self.error.is_some()
     }
 
-    /// Plan label (e.g. "Lite") — checked at entry level and inside `usage`
-    /// since the live zai nesting isn't validated yet (blocked: codexbar CLI
-    /// v0.85.0 segfaults on authenticated zai calls — validated on first
-    /// device where the CLI doesn't crash).
-    #[allow(dead_code)]
+    /// Plan label (e.g. "Lite") — checked at entry level and inside `usage`.
     pub fn plan_label(&self) -> Option<&str> {
         self.plan_name
             .as_deref()
             .or_else(|| self.usage.as_ref()?.plan_name.as_deref())
+    }
+
+    /// Deduplicated display rate windows: if `extra_rate_windows` is non-empty,
+    /// omit `primary`/`secondary`/`tertiary` whenever an extra window already
+    /// carries the same `(resets_at, used_percent)` so providers like Antigravity
+    /// render 4 windows instead of 6.
+    pub fn display_windows(&self) -> Vec<(String, &RateWindow)> {
+        let Some(usage) = &self.usage else {
+            return Vec::new();
+        };
+        let labels = self.rate_window_labels.as_ref();
+        let matches_extra = |w: &RateWindow| -> bool {
+            usage.extra_rate_windows.iter().any(|ex| {
+                ex.window.resets_at == w.resets_at
+                    && (ex.window.used_percent - w.used_percent).abs() < 0.05
+            })
+        };
+
+        let mut rows: Vec<(String, &RateWindow)> = Vec::new();
+        if let Some(w) = &usage.primary {
+            if usage.extra_rate_windows.is_empty() || !matches_extra(w) {
+                let lbl = labels
+                    .and_then(|l| l.primary.clone())
+                    .unwrap_or_else(|| "Primary".to_string());
+                rows.push((lbl, w));
+            }
+        }
+        if let Some(w) = &usage.secondary {
+            if usage.extra_rate_windows.is_empty() || !matches_extra(w) {
+                let lbl = labels
+                    .and_then(|l| l.secondary.clone())
+                    .unwrap_or_else(|| "Secondary".to_string());
+                rows.push((lbl, w));
+            }
+        }
+        if let Some(w) = &usage.tertiary {
+            if usage.extra_rate_windows.is_empty() || !matches_extra(w) {
+                rows.push(("Tertiary".to_string(), w));
+            }
+        }
+        for ex in &usage.extra_rate_windows {
+            let lbl = ex.title.clone().unwrap_or_else(|| "Quota".to_string());
+            rows.push((lbl, &ex.window));
+        }
+        rows
     }
 
     /// Best-effort human account label from `usage.identity`
@@ -204,19 +327,132 @@ pub fn remaining_percent(w: &RateWindow) -> u8 {
 }
 
 /// Per-model token totals across all daily entries, sorted desc.
-/// Per-model token totals across all daily entries, sorted desc.
+#[allow(dead_code)]
 pub fn aggregate_models(entries: &[CostEntry]) -> Vec<(String, u64)> {
-    let mut totals: std::collections::BTreeMap<String, u64> = std::collections::BTreeMap::new();
+    aggregate_models_with_cost(entries)
+        .into_iter()
+        .map(|(name, tokens, _)| (name, tokens))
+        .collect()
+}
+
+/// Per-model token totals + optional USD cost, preferring `daily_models` when
+/// explicitly supplied (e.g. z.ai summary) and otherwise summing `daily[].model_breakdowns`.
+pub fn aggregate_models_with_cost(entries: &[CostEntry]) -> Vec<(String, u64, Option<f64>)> {
+    let mut totals: std::collections::BTreeMap<String, (u64, Option<f64>)> =
+        std::collections::BTreeMap::new();
     for entry in entries {
+        if !entry.daily_models.is_empty() {
+            for m in &entry.daily_models {
+                if m.total_tokens == 0 {
+                    continue;
+                }
+                let e = totals.entry(m.model_name.clone()).or_insert((0, None));
+                e.0 += m.total_tokens;
+                if let Some(c) = m.cost {
+                    e.1 = Some(e.1.unwrap_or(0.0) + c);
+                }
+            }
+            continue;
+        }
         for day in &entry.daily {
             for m in &day.model_breakdowns {
-                *totals.entry(m.model_name.clone()).or_insert(0) += m.total_tokens;
+                if m.total_tokens == 0 {
+                    continue;
+                }
+                let e = totals.entry(m.model_name.clone()).or_insert((0, None));
+                e.0 += m.total_tokens;
+                if let Some(c) = m.cost {
+                    e.1 = Some(e.1.unwrap_or(0.0) + c);
+                }
             }
         }
     }
-    let mut out: Vec<(String, u64)> = totals.into_iter().collect();
+    let mut out: Vec<(String, u64, Option<f64>)> = totals
+        .into_iter()
+        .map(|(k, (t, c))| (k, t, c))
+        .collect();
     out.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     out
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RecentWindowSummary {
+    pub title: String,
+    pub range: String,
+    pub tokens: u64,
+    pub cost_usd: Option<f64>,
+}
+
+/// Group `cost.daily` into 3 rolling 7-day buckets (`Current window`,
+/// `Previous window`, `2 windows ago`) for the Antigravity-style Recent windows card.
+pub fn recent_weekly_windows(cost: &CostEntry, now: DateTime<Utc>) -> Vec<RecentWindowSummary> {
+    if cost.daily.is_empty() {
+        return Vec::new();
+    }
+    let anchor = now.date_naive();
+    let labels = ["Current window", "Previous window", "2 windows ago"];
+    let mut out = Vec::new();
+
+    for (idx, title) in labels.iter().enumerate() {
+        let end = anchor - chrono::Duration::days((idx as i64) * 7);
+        let start = end - chrono::Duration::days(6);
+        let mut tokens = 0u64;
+        let mut cost_sum = 0.0f64;
+        let mut has_cost = false;
+        for d in &cost.daily {
+            if d.date >= start && d.date <= end {
+                tokens += d.total_tokens;
+                if let Some(c) = crate::pricing::estimate_daily_cost(d) {
+                    cost_sum += c;
+                    has_cost = true;
+                }
+            }
+        }
+        if tokens > 0 || idx == 0 {
+            let range = format!("{} – {}", start.format("%b %-d"), end.format("%b %-d"));
+            out.push(RecentWindowSummary {
+                title: (*title).to_string(),
+                range,
+                tokens,
+                cost_usd: has_cost.then_some(cost_sum),
+            });
+        }
+    }
+    out
+}
+
+/// Best-available 30-day USD total (CLI-reported or estimated from daily rows).
+pub fn total_30d_cost_usd(cost: &CostEntry) -> Option<f64> {
+    if let Some(c) = cost.last30_days_cost_usd {
+        if c > 0.0 {
+            return Some(c);
+        }
+    }
+    if let Some(c) = cost.totals.as_ref().and_then(|t| t.total_cost) {
+        if c > 0.0 {
+            return Some(c);
+        }
+    }
+    let mut sum = 0.0f64;
+    let mut any = false;
+    for d in &cost.daily {
+        if let Some(c) = crate::pricing::estimate_daily_cost(d) {
+            sum += c;
+            any = true;
+        }
+    }
+    if any {
+        Some(sum)
+    } else if !cost.daily_models.is_empty() {
+        let est: f64 = cost
+            .daily_models
+            .iter()
+            .map(|m| m.cost.unwrap_or_else(|| crate::pricing::estimate_model_tokens_cost(&m.model_name, m.total_tokens)))
+            .sum();
+        (est > 0.0).then_some(est)
+    } else {
+        None
+    }
 }
 
 pub fn parse_usage(json: &str) -> Result<Vec<UsageEntry>, serde_json::Error> {
@@ -346,6 +582,22 @@ mod tests {
             r#"[{"futureField":{"x":1},"rateWindowLabels""#,
         );
         assert!(parse_usage(&doctored).is_ok(), "unknown fields must be ignored");
+    }
+
+    #[test]
+    fn antigravity_display_windows_deduplicates_primary_secondary() {
+        let entries = parse_usage(ANTIGRAVITY).expect("parse");
+        let rows = entries[0].display_windows();
+        let labels: Vec<&str> = rows.iter().map(|(l, _)| l.as_str()).collect();
+        assert_eq!(
+            labels,
+            [
+                "Gemini 5-hour",
+                "Gemini weekly",
+                "Claude/GPT 5-hour",
+                "Claude/GPT weekly"
+            ]
+        );
     }
 
     #[test]

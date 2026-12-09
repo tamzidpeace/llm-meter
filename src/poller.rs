@@ -1,10 +1,12 @@
 //! Per-provider async pollers: usage every ~90s (+jitter), cost every ~15min,
-//! immediate refresh on notify. Events cross into the GTK main loop over a
-//! std mpsc drained by a glib timer — the UI thread never blocks on the CLI.
+//! immediate refresh on notify, and live enable/disable from Settings.
+//! Events cross into the GTK main loop over a std mpsc drained by a glib timer.
 
+use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::time::Duration;
 
-use tokio::sync::{mpsc, Notify};
+use tokio::sync::{mpsc, watch, Notify};
 
 use crate::cli::{Cli, CliError};
 use crate::models::{CostEntry, UsageEntry};
@@ -17,9 +19,13 @@ pub enum StoreEvent {
 }
 
 #[derive(Debug, Clone)]
-pub struct RefreshReq {
-    /// None = refresh all enabled providers.
-    pub provider: Option<String>,
+pub enum PollerCmd {
+    /// `None` = refresh all active providers.
+    Refresh(Option<String>),
+    /// Start polling a newly enabled provider.
+    Enable(String),
+    /// Stop polling a disabled provider.
+    Disable(String),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -29,26 +35,84 @@ pub struct PollerCfg {
     pub jitter: Duration,
 }
 
+async fn fetch_usage_one(
+    provider: &str,
+    cli: &Cli,
+    http: &reqwest::Client,
+) -> Result<Vec<UsageEntry>, CliError> {
+    if provider == "zai" {
+        let Some(key) = crate::zai::load_api_key() else {
+            return Err(CliError::NonZero {
+                stderr: "z.ai API key not configured".to_string(),
+            });
+        };
+        return crate::zai::fetch_usage(http, &key).await;
+    }
+    cli.usage(provider).await
+}
+
+async fn fetch_cost_one(
+    provider: &str,
+    cli: &Cli,
+    http: &reqwest::Client,
+) -> Result<Vec<CostEntry>, CliError> {
+    if provider == "zai" {
+        let Some(key) = crate::zai::load_api_key() else {
+            return Err(CliError::NonZero {
+                stderr: "z.ai API key not configured".to_string(),
+            });
+        };
+        return crate::zai::fetch_cost(http, &key, 30).await;
+    }
+    cli.cost(provider, 30).await
+}
+
 pub async fn run_provider(
     provider: String,
     cli: Cli,
+    http: reqwest::Client,
     cfg: PollerCfg,
-    refresh: std::sync::Arc<Notify>,
+    refresh: Arc<Notify>,
+    mut stop: watch::Receiver<bool>,
     tx: mpsc::UnboundedSender<StoreEvent>,
 ) {
     let mut last_cost: Option<std::time::Instant> = None;
     loop {
-        let _ = tx.send(StoreEvent::Started { provider: provider.clone() });
-        let usage = cli.usage(&provider).await;
-        let _ = tx.send(StoreEvent::Usage { provider: provider.clone(), result: usage });
+        if *stop.borrow() {
+            break;
+        }
+        let _ = tx.send(StoreEvent::Started {
+            provider: provider.clone(),
+        });
 
         let cost_due = last_cost
             .map(|t| t.elapsed() >= cfg.cost_interval)
             .unwrap_or(true);
+
+        let usage_fut = async {
+            let u = fetch_usage_one(&provider, &cli, &http).await;
+            let _ = tx.send(StoreEvent::Usage {
+                provider: provider.clone(),
+                result: u,
+            });
+        };
+
         if cost_due {
-            let cost = cli.cost(&provider, 30).await;
-            let _ = tx.send(StoreEvent::Cost { provider: provider.clone(), result: cost });
+            let cost_fut = async {
+                let c = fetch_cost_one(&provider, &cli, &http).await;
+                let _ = tx.send(StoreEvent::Cost {
+                    provider: provider.clone(),
+                    result: c,
+                });
+            };
+            tokio::join!(usage_fut, cost_fut);
             last_cost = Some(std::time::Instant::now());
+        } else {
+            usage_fut.await;
+        }
+
+        if *stop.borrow() {
+            break;
         }
 
         let jitter_ms = if cfg.jitter.as_millis() == 0 {
@@ -60,51 +124,114 @@ pub async fn run_provider(
         tokio::select! {
             _ = tokio::time::sleep(sleep_for) => {}
             _ = refresh.notified() => {}
+            _ = stop.changed() => {
+                if *stop.borrow() {
+                    break;
+                }
+            }
         }
     }
 }
 
-/// Spawn one poller per provider on the tokio runtime, plus the refresh-request
-/// forwarder. Events are bridged to the UI's std mpsc sender.
+struct ActiveWorker {
+    refresh: Arc<Notify>,
+    stop_tx: watch::Sender<bool>,
+}
+
+fn spawn_worker(
+    handle: &tokio::runtime::Handle,
+    provider: String,
+    cli: Cli,
+    http: reqwest::Client,
+    cfg: PollerCfg,
+    ev_tx: std::sync::mpsc::Sender<StoreEvent>,
+) -> ActiveWorker {
+    let refresh = Arc::new(Notify::new());
+    let (stop_tx, stop_rx) = watch::channel(false);
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    handle.spawn(async move {
+        while let Some(ev) = rx.recv().await {
+            if ev_tx.send(ev).is_err() {
+                break;
+            }
+        }
+    });
+    handle.spawn(run_provider(
+        provider,
+        cli,
+        http,
+        cfg,
+        refresh.clone(),
+        stop_rx,
+        tx,
+    ));
+    ActiveWorker { refresh, stop_tx }
+}
+
+/// Spawn one poller per enabled provider on the tokio runtime, plus the
+/// command supervisor that handles Refresh / Enable / Disable live.
 pub fn bootstrap(
     rt: &tokio::runtime::Runtime,
     cli: Cli,
     providers: &[String],
     cfg: PollerCfg,
-    refreshes: std::collections::BTreeMap<String, std::sync::Arc<Notify>>,
-    mut req_rx: mpsc::UnboundedReceiver<RefreshReq>,
+    mut cmd_rx: mpsc::UnboundedReceiver<PollerCmd>,
     ev_tx: std::sync::mpsc::Sender<StoreEvent>,
 ) {
+    let http = crate::zai::build_http_client();
+    let handle = rt.handle().clone();
+
+    let mut workers: BTreeMap<String, ActiveWorker> = BTreeMap::new();
     for provider in providers {
-        let Some(refresh) = refreshes.get(provider).cloned() else {
-            continue;
-        };
-        let (tx, mut rx) = mpsc::unbounded_channel();
-        let bridge_tx = ev_tx.clone();
-        let name = provider.clone();
-        rt.spawn(async move {
-            // Bridge tokio events → std mpsc for the GTK-side poller.
-            while let Some(ev) = rx.recv().await {
-                if bridge_tx.send(ev).is_err() {
-                    break; // UI gone; this task dies with the process anyway
-                }
-            }
-            let _ = name;
-        });
-        rt.spawn(run_provider(provider.clone(), cli.clone(), cfg, refresh, tx));
+        if !workers.contains_key(provider) {
+            let w = spawn_worker(
+                &handle,
+                provider.clone(),
+                cli.clone(),
+                http.clone(),
+                cfg,
+                ev_tx.clone(),
+            );
+            workers.insert(provider.clone(), w);
+        }
     }
 
     rt.spawn(async move {
-        while let Some(req) = req_rx.recv().await {
-            match req.provider {
-                Some(p) => {
-                    if let Some(n) = refreshes.get(&p) {
-                        n.notify_one();
+        while let Some(cmd) = cmd_rx.recv().await {
+            match cmd {
+                PollerCmd::Refresh(Some(p)) => {
+                    if let Some(w) = workers.get(&p) {
+                        w.refresh.notify_one();
                     }
                 }
-                None => {
-                    for n in refreshes.values() {
-                        n.notify_one();
+                PollerCmd::Refresh(None) => {
+                    for w in workers.values() {
+                        w.refresh.notify_one();
+                    }
+                }
+                PollerCmd::Enable(p) => {
+                    if !workers.contains_key(&p) {
+                        if p != "zai" {
+                            let cli_en = cli.clone();
+                            let p_en = p.clone();
+                            handle.spawn(async move {
+                                let _ = cli_en.enable(&p_en).await;
+                            });
+                        }
+                        let w = spawn_worker(
+                            &handle,
+                            p.clone(),
+                            cli.clone(),
+                            http.clone(),
+                            cfg,
+                            ev_tx.clone(),
+                        );
+                        workers.insert(p, w);
+                    }
+                }
+                PollerCmd::Disable(p) => {
+                    if let Some(w) = workers.remove(&p) {
+                        let _ = w.stop_tx.send(true);
                     }
                 }
             }
@@ -143,7 +270,10 @@ mod tests {
         )
         .unwrap();
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-        Cli { binary: PathBuf::from(script), timeout: Duration::from_secs(1) }
+        Cli {
+            binary: PathBuf::from(script),
+            timeout: Duration::from_secs(1),
+        }
     }
 
     #[tokio::test]
@@ -154,14 +284,17 @@ mod tests {
             cost_interval: Duration::from_millis(200),
             jitter: Duration::from_millis(0),
         };
-        let refresh = std::sync::Arc::new(Notify::new());
+        let refresh = Arc::new(Notify::new());
+        let (_stop_tx, stop_rx) = watch::channel(false);
         let (tx, mut rx) = mpsc::unbounded_channel();
 
         tokio::spawn(run_provider(
             "antigravity".into(),
             cli,
+            reqwest::Client::new(),
             cfg,
             refresh,
+            stop_rx,
             tx,
         ));
 
@@ -197,16 +330,24 @@ mod tests {
     async fn refresh_notify_triggers_immediate_pass() {
         let cli = stub_cli("notify");
         let cfg = PollerCfg {
-            usage_interval: Duration::from_secs(10), // long — only notify should fire
+            usage_interval: Duration::from_secs(10),
             cost_interval: Duration::from_secs(60),
             jitter: Duration::from_millis(0),
         };
-        let refresh = std::sync::Arc::new(Notify::new());
+        let refresh = Arc::new(Notify::new());
+        let (_stop_tx, stop_rx) = watch::channel(false);
         let (tx, mut rx) = mpsc::unbounded_channel();
 
-        tokio::spawn(run_provider("antigravity".into(), cli, cfg, refresh.clone(), tx));
+        tokio::spawn(run_provider(
+            "antigravity".into(),
+            cli,
+            reqwest::Client::new(),
+            cfg,
+            refresh.clone(),
+            stop_rx,
+            tx,
+        ));
 
-        // First pass happens immediately on spawn.
         let first = tokio::time::timeout(Duration::from_millis(500), rx.recv())
             .await
             .expect("first event")
@@ -214,8 +355,6 @@ mod tests {
         assert!(matches!(first, StoreEvent::Started { .. }));
 
         refresh.notify_one();
-        // Pass 1's Usage/Cost events are still queued; a second Started proves
-        // the notify broke the sleep and began a new pass.
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
         loop {
             assert!(
@@ -230,5 +369,34 @@ mod tests {
                 break;
             }
         }
+    }
+
+    #[tokio::test]
+    async fn stop_signal_terminates_worker() {
+        let cli = stub_cli("stop");
+        let cfg = PollerCfg {
+            usage_interval: Duration::from_secs(10),
+            cost_interval: Duration::from_secs(60),
+            jitter: Duration::from_millis(0),
+        };
+        let refresh = Arc::new(Notify::new());
+        let (stop_tx, stop_rx) = watch::channel(false);
+        let (tx, mut rx) = mpsc::unbounded_channel();
+
+        let h = tokio::spawn(run_provider(
+            "antigravity".into(),
+            cli,
+            reqwest::Client::new(),
+            cfg,
+            refresh,
+            stop_rx,
+            tx,
+        ));
+        let _ = rx.recv().await;
+        let _ = stop_tx.send(true);
+        tokio::time::timeout(Duration::from_secs(1), h)
+            .await
+            .expect("worker stopped within 1s")
+            .unwrap();
     }
 }

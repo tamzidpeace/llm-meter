@@ -1,120 +1,92 @@
-# LLM Meter
+# LLM Meter (`v0.2.0-beta.1`)
 
-macOS CodexBar-style AI usage meter for Linux — a native GTK4 app that shows your
-AI provider quotas and token costs in a tidy tabbed window plus a tray badge
-showing the tightest remaining quota.
+A native Linux GTK4 / libadwaita AI usage & cost meter modeled after macOS [CodexBar](https://github.com/steipete/CodexBar) — built for GNOME / Wayland & X11 desktops, combining a borderless CodexBar-style popover overlay with a top-bar `[Logo] 85%` panel indicator.
 
-Powered by the [`codexbar` CLI](https://github.com/steipete/CodexBar) as its data
-engine: LLM Meter owns the Linux-native look (tabbed window, 30-day token chart,
-per-model breakdowns), codexbar owns provider auth and endpoint churn.
+Powered by a **hybrid engine**:
+- **Native Rust HTTPS client for `z.ai / GLM`** (`api.z.ai` monitor endpoints for 5-hour + MCP quotas, tool breakdown, 24h hourly tokens, and 30d daily tokens)
+- **[`codexbar` CLI](https://github.com/steipete/CodexBar)** for Antigravity, Claude, Gemini, OpenAI Codex, Cursor, GitHub Copilot, OpenRouter, and DeepSeek
 
 ![LLM Meter](data/llm-meter.svg)
 
-## What you get
+## Highlights (`v0.2.0-beta.1` Beta)
 
-- **Overview tab** — one row per provider: status dot + tightest "% left"
-- **Per-provider tabs** (z.ai / GLM, Antigravity, Claude) — quota bars rendered
-  as *remaining* ("Gemini 5-hour 97% left") with reset countdowns ("Resets in
-  2h 36m"), one account section per CLI entry, explicit error cards when a
-  provider is unavailable (never fabricated numbers)
-- **Daily-token chart** (last 30 days) with hover readout and per-model
-  breakdown rows — the piece the official CodexBar Linux UI is missing
-- **Tray badge** — meter glyph + tightest "% left" drawn right into the panel
-  icon; menu: Open / Refresh all / Quit
-- **Settings tab** — paste your z.ai API key (piped to
-  `codexbar config set-api-key --stdin`, never stored by LLM Meter), provider
-  toggles, refresh intervals, login autostart
+- **Top-Bar Panel Indicator (`[Logo] 85%`)** — Displays the tightest active provider's vector logo + status dot and crisp `XAyatanaLabel` percentage (`85%`) in the GNOME top bar via StatusNotifierItem.
+- **Borderless Overlay Popover** — Compact `356×660` undecorated overlay with icon-above-label tabs (`Overview` + enabled providers with colored accent underlines), crossfade transitions, outside-focus auto-dismiss, and pinned `Refresh` / `Settings…` / `Quit` footer rows.
+- **Cairo Vector Logos** — Custom crisp vector icons for all 9 curated providers plus `Overview` and `Settings`.
+- **Token & AI Cost Radar** — 30-Day Overview (`Est. Spend` + `Tokens`), clickable provider cards, `Today` / `30d` / `30d tokens` / `Requests` grid, interactive 24h hourly & 30d daily bar charts with hover readouts, rolling `Recent windows`, per-model breakdowns, and `Projects · 30d`.
+- **Pace-Marker Quota Bars** — Thin `6px` rounded progress bars with vertical expected-pace ticks and reserve/pace captions (`"40% in reserve · Lasts until reset"`).
+- **Live Provider Toggles** — Enable or disable any of the 9 curated providers in `Settings…`; tabs and background pollers start/stop immediately without restarting.
 
-## Requirements
+## Quick Install
 
-- Ubuntu 24.04 (GNOME 46, Wayland or X11) — other recent distros likely work
-- The `codexbar` CLI (tested with **v0.85.0**) on your `PATH`
-- Tray badge needs the GNOME AppIndicator extension (enabled by default on
-  Ubuntu)
-- Build deps: `libgtk-4-dev libadwaita-1-dev pkg-config`, Rust via rustup
+### Option A: Pre-built Linux x86\_64 Binary (Recommended)
 
-## Install
+Download the latest beta tarball from [GitHub Releases](https://github.com/tamzidpeace/llm-meter/releases/tag/v0.2.0-beta.1):
 
 ```bash
-# 1. Build deps (needs sudo once)
+curl -LO https://github.com/tamzidpeace/llm-meter/releases/download/v0.2.0-beta.1/llm-meter-v0.2.0-beta.1-linux-x86_64.tar.gz
+curl -LO https://github.com/tamzidpeace/llm-meter/releases/download/v0.2.0-beta.1/SHA256SUMS.txt
+sha256sum -c SHA256SUMS.txt
+
+tar -xzf llm-meter-v0.2.0-beta.1-linux-x86_64.tar.gz
+cd llm-meter-v0.2.0-beta.1-linux-x86_64
+install -Dm755 llm-meter ~/.local/bin/llm-meter
+install -Dm644 data/llm-meter.svg ~/.local/share/icons/hicolor/scalable/apps/llm-meter.svg
+mkdir -p ~/.local/share/applications
+sed "s|@EXEC@|$HOME/.local/bin/llm-meter|g" data/llm-meter.desktop.in > ~/.local/share/applications/llm-meter.desktop
+```
+
+Runtime requirements: GTK4 (`libgtk-4-1`), libadwaita (`libadwaita-1-0`), GNOME AppIndicator extension (enabled by default on Ubuntu), and optionally `codexbar` on `PATH` for non-z.ai providers.
+
+### Option B: Build from Source
+
+```bash
 sudo apt install -y libgtk-4-dev libadwaita-1-dev pkg-config
-
-# 2. Rust
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
-
-# 3. codexbar CLI (data engine) — grab the Linux release from
-#    https://github.com/steipete/CodexBar and put `codexbar` on PATH
-
-# 4. Build + install to ~/.local (binary, icon, launcher, autostart)
+git clone https://github.com/tamzidpeace/llm-meter.git
+cd llm-meter
 ./install.sh
 ```
 
-Then run `llm-meter` (or find "LLM Meter" in your app grid). Enable login
-autostart from the app's Settings tab (writes
-`~/.config/autostart/llm-meter.desktop`).
+See [docs/INSTALL.md](docs/INSTALL.md) for Fedora, Arch Linux, autostart setup (`--tray`), and uninstall steps.
 
-## Provider setup
-
-| Provider    | Needs                                        | Tab shows                                                |
-|-------------|----------------------------------------------|----------------------------------------------------------|
-| Antigravity | Antigravity CLI/IDE signed in — nothing else | Gemini 5-hour/weekly + Claude/GPT quotas, token history  |
-| z.ai / GLM  | API key (Settings tab, or the command below) | 5-hour + MCP lanes, plan label                           |
-| Claude      | `claude` CLI logged in (run `claude` once)   | Quota when logged in; token chart works regardless       |
-
-z.ai key (never put it in chat or in LLM Meter's config):
+## Usage & Shortcuts
 
 ```bash
-printf '%s' 'YOUR_KEY' | codexbar config set-api-key --provider zai --stdin
-codexbar config enable --provider zai
+llm-meter              # Start and open the overlay window
+llm-meter --tray       # Start silently in the top bar (ideal for login autostart)
+llm-meter --fake-data  # Preview UI using bundled fixtures (no CLI/network needed)
 ```
 
-Gemini standalone quotas live inside the **Antigravity** provider — Google shut
-down Gemini CLI OAuth for individual accounts (June 2026), so Antigravity is
-the consumer path.
+- **Toggle overlay:** Middle-click or double-click the top-bar icon, or select **Open / Hide Overlay** from its menu (`left-click` opens the menu on Ubuntu AppIndicator).
+- **Keyboard shortcuts:** `Esc` hide overlay · `Ctrl+R` refresh all · `Ctrl+,` Settings · `Ctrl+Q` quit.
 
-## Config
+## Curated Providers
 
-`~/.config/llm-meter/config.toml` (all values optional):
+| Category | Provider IDs | Auth / Setup |
+|----------|-------------|--------------|
+| **Core** (enabled by default) | `antigravity`, `zai`, `claude`, `gemini` | Antigravity IDE/CLI, z.ai API key (Settings / `Z_AI_API_KEY`), `claude` CLI, `gemini` CLI |
+| **Popular** (toggle in Settings) | `codex`, `cursor`, `copilot`, `openrouter`, `deepseek` | Delegated via `codexbar` CLI |
 
-| Key                           | Default                            | Meaning                 |
-|-------------------------------|------------------------------------|-------------------------|
-| `general.usage_interval_secs` | `90`                               | usage poll interval     |
-| `general.cost_interval_secs`  | `900`                              | token-history poll      |
-| `general.warn_percent`        | `80.0`                             | used% → amber           |
-| `general.critical_percent`    | `95.0`                             | used% → red             |
-| `general.codexbar_path`       | `"codexbar"`                       | CLI binary path         |
-| `general.autostart`           | `false`                            | login autostart toggle  |
-| `providers.enabled`           | `["zai", "antigravity", "claude"]` | any codexbar provider id works |
+Detailed per-provider setup and metrics live in [docs/PROVIDERS.md](docs/PROVIDERS.md).
 
-API keys are **never** stored in this file (or anywhere by LLM Meter) — they
-live only in codexbar's own config.
+## Documentation
 
-## Troubleshooting
-
-- **No tray badge** → check the AppIndicator/StatusNotifier extension is
-  enabled; the window still works without it.
-- **z.ai tab says "codexbar CLI crashed (signal 11)"** → known upstream bug in
-  codexbar CLI v0.85.0: authenticated z.ai calls segfault. Antigravity and
-  Claude are unaffected; watch CodexBar releases for a fix.
-- **Claude tab says "codexbar call timed out"** → Claude's CLI probe is slow
-  before a login; run `claude` once, then tray menu → Refresh all.
-- **Everything shows error cards** → run `codexbar diagnose --provider X
-  --format json` to see the CLI's own view.
-- **CodexBar update changed something** → this release was tested against
-  codexbar CLI v0.85.0; parser fixtures live in `samples/`.
+- [Installation Guide](docs/INSTALL.md) — GitHub Release install, distro build dependencies, autostart, uninstall
+- [Providers Guide](docs/PROVIDERS.md) — Core & popular provider setup, native vs CLI engine, available charts
+- [Configuration Reference](docs/CONFIGURATION.md) — `config.toml`, `secrets.toml` (`0600`), cache, CLI flags, shortcuts
+- [Troubleshooting](docs/TROUBLESHOOTING.md) — AppIndicator icon/label checks, Wayland behavior, `codexbar diagnose`
+- [Changelog](CHANGELOG.md) — Release history (`v0.2.0-beta.1`, `v0.1.0`)
+- [Architecture & CodexBar Deep Dive](REPORT.md)
 
 ## Development
 
 ```bash
-cargo test                     # 42 tests, parser fixtures included
-cargo run -- --fake-data       # UI with bundled fixtures, no CLI needed
+cargo test               # Run unit & fixture tests
+cargo test live_zai_smoke_test -- --ignored   # Live smoke test against api.z.ai (requires key)
+cargo run -- --fake-data # Launch overlay with sample fixtures
 ```
-
-Architecture and decisions: [docs/superpowers/specs](docs/superpowers/specs/)
-(design doc) and [REPORT.md](REPORT.md) (CodexBar deep dive).
 
 ## License
 
-MIT — see [LICENSE](LICENSE). Engine: [CodexBar](https://github.com/steipete/CodexBar)
-by Peter Steinberger (MIT). LLM Meter is Notion idea #164, "Token & AI Cost
-Radar".
+MIT — see [LICENSE](LICENSE). Engine inspiration & CLI backend: [CodexBar](https://github.com/steipete/CodexBar) (MIT).

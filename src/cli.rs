@@ -174,6 +174,7 @@ mod tests {
     const AG_COST: &str = include_str!("../samples/antigravity-cost.json");
 
     struct Sandbox {
+        #[allow(dead_code)]
         dir: PathBuf,
         script: PathBuf,
         args_log: PathBuf,

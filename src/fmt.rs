@@ -77,6 +77,79 @@ pub fn fmt_updated_ago(updated_at: Option<DateTime<Utc>>, now: DateTime<Utc>) ->
     }
 }
 
+/// Human USD currency formatting: "$3.16", "$78.11", "$0.00".
+pub fn fmt_usd(amount: f64) -> String {
+    format!("${amount:.2}")
+}
+
+/// Reserve/pace caption beneath a quota bar, matching Screenshots 1 & 2.
+pub fn fmt_pace_caption(
+    used_percent: f64,
+    window_minutes: Option<u32>,
+    resets_at: Option<DateTime<Utc>>,
+    now: DateTime<Utc>,
+) -> Option<String> {
+    let resets = resets_at?;
+    if resets.year() < 2000 || resets <= now {
+        return None;
+    }
+    let total_mins = window_minutes? as f64;
+    if total_mins <= 0.0 {
+        return None;
+    }
+    let remaining_secs = (resets - now).num_seconds().max(0) as f64;
+    let total_secs = total_mins * 60.0;
+    let remaining_pct = (100.0 - used_percent).clamp(0.0, 100.0);
+
+    if remaining_pct <= 0.5 && remaining_secs > 86_400.0 {
+        return Some("≈ 0% / day to last until reset".to_string());
+    }
+
+    let elapsed_secs = (total_secs - remaining_secs).max(0.0);
+    let elapsed_frac = (elapsed_secs / total_secs).clamp(0.0, 1.0);
+    let used_frac = (used_percent / 100.0).clamp(0.0, 1.0);
+
+    if window_minutes >= Some(1440) && elapsed_frac < 0.02 {
+        let remaining_days = (remaining_secs / 86_400.0).max(1.0);
+        let per_day = (remaining_pct / remaining_days).round();
+        return Some(format!("≈ {per_day:.0}% / day to last until reset"));
+    }
+
+    if elapsed_frac > 0.01 {
+        let reserve = ((elapsed_frac - used_frac) * 100.0).round();
+        if reserve >= 0.0 {
+            return Some(format!("{reserve:.0}% in reserve · Lasts until reset"));
+        } else {
+            return Some(format!(
+                "Exceeds pace by {:.0}% · Slow down to last",
+                -reserve
+            ));
+        }
+    }
+
+    None
+}
+
+/// Fraction of the window duration still remaining `[0.0, 1.0]` for the pace
+/// marker tick on quota bars (`None` if window length or reset time unknown).
+pub fn expected_remaining_ratio(
+    window_minutes: Option<u32>,
+    resets_at: Option<DateTime<Utc>>,
+    now: DateTime<Utc>,
+) -> Option<f64> {
+    let resets = resets_at?;
+    if resets.year() < 2000 || resets <= now {
+        return None;
+    }
+    let total_mins = window_minutes? as f64;
+    if total_mins <= 0.0 {
+        return None;
+    }
+    let remaining_secs = (resets - now).num_seconds().max(0) as f64;
+    let total_secs = total_mins * 60.0;
+    Some((remaining_secs / total_secs).clamp(0.0, 1.0))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
     Ok,
@@ -165,5 +238,27 @@ mod tests {
         let (r2, g2, b2) = status_rgba(Status::Warn);
         let (r3, g3, b3) = status_rgba(Status::Critical);
         assert!((r, g, b) != (r2, g2, b2) && (r2, g2, b2) != (r3, g3, b3));
+    }
+
+    #[test]
+    fn usd_formatting() {
+        assert_eq!(fmt_usd(0.0), "$0.00");
+        assert_eq!(fmt_usd(3.162), "$3.16");
+        assert_eq!(fmt_usd(78.114), "$78.11");
+    }
+
+    #[test]
+    fn pace_caption_reserve_and_exhausted() {
+        // 50% through 5-hour window, only 10% used -> 40% in reserve.
+        let cap = fmt_pace_caption(10.0, Some(300), in_secs(150 * 60), now()).unwrap();
+        assert_eq!(cap, "40% in reserve · Lasts until reset");
+
+        // 0% remaining with >1 day left -> 0% / day
+        let cap2 = fmt_pace_caption(100.0, Some(43200), in_secs(10 * 86400), now()).unwrap();
+        assert_eq!(cap2, "≈ 0% / day to last until reset");
+
+        // Epoch-zero -> None
+        let epoch = DateTime::from_timestamp(0, 0).unwrap();
+        assert_eq!(fmt_pace_caption(0.0, Some(300), Some(epoch), now()), None);
     }
 }

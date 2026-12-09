@@ -47,7 +47,12 @@ impl Default for GeneralCfg {
 impl Default for ProvidersCfg {
     fn default() -> Self {
         Self {
-            enabled: vec!["zai".into(), "antigravity".into(), "claude".into()],
+            enabled: vec![
+                "antigravity".into(),
+                "zai".into(),
+                "claude".into(),
+                "gemini".into(),
+            ],
         }
     }
 }
@@ -141,7 +146,12 @@ mod tests {
         assert_eq!(loaded.general.codexbar_path, "codexbar");
         assert_eq!(
             loaded.providers.enabled,
-            vec!["zai".to_string(), "antigravity".into(), "claude".into()]
+            vec![
+                "antigravity".to_string(),
+                "zai".into(),
+                "claude".into(),
+                "gemini".into()
+            ]
         );
         let _ = std::fs::remove_file(&path);
     }
@@ -153,6 +163,9 @@ mod tests {
         assert_eq!(cfg.general.cost_interval_secs, 900);
         assert_eq!(cfg.general.warn_percent, 80.0);
         assert_eq!(cfg.general.critical_percent, 95.0);
-        assert_eq!(cfg.providers.enabled, ["zai", "antigravity", "claude"]);
+        assert_eq!(
+            cfg.providers.enabled,
+            ["antigravity", "zai", "claude", "gemini"]
+        );
     }
 }

@@ -66,8 +66,37 @@ impl ProviderSnapshot {
         }
     }
 
-    /// Min "% left" over every live window of non-errored entries; None when
-    /// this provider has nothing live (error or empty).
+    /// Headline windows for Overview & Tray badge: excludes auxiliary MCP
+    /// windows (`id == "zai-mcp"` or `title == "MCP"`) whenever at least one
+    /// non-MCP window exists, falling back to all windows otherwise.
+    fn headline_windows<'a>(&'a self, usage: &'a crate::models::Usage) -> Vec<&'a crate::models::RateWindow> {
+        let is_mcp = |ex: &crate::models::ExtraWindow| {
+            ex.id.as_deref() == Some("zai-mcp") || ex.title.as_deref() == Some("MCP")
+        };
+        let core: Vec<&crate::models::RateWindow> = [
+            usage.primary.as_ref(),
+            usage.secondary.as_ref(),
+            usage.tertiary.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        .chain(
+            usage
+                .extra_rate_windows
+                .iter()
+                .filter(|w| !is_mcp(w))
+                .map(|w| &w.window),
+        )
+        .collect();
+        if !core.is_empty() {
+            core
+        } else {
+            usage.extra_rate_windows.iter().map(|w| &w.window).collect()
+        }
+    }
+
+    /// Min "% left" over every live headline window of non-errored entries;
+    /// None when this provider has nothing live (error or empty).
     /// Tightest window as (left%, used%) — tray badge payload.
     pub fn tightest(&self) -> Option<(u8, f64)> {
         if self.usage_error.is_some() {
@@ -81,15 +110,7 @@ impl ProviderSnapshot {
             let Some(usage) = &entry.usage else {
                 continue;
             };
-            let windows = [
-                usage.primary.as_ref(),
-                usage.secondary.as_ref(),
-                usage.tertiary.as_ref(),
-            ]
-            .into_iter()
-            .flatten()
-            .chain(usage.extra_rate_windows.iter().map(|w| &w.window));
-            for w in windows {
+            for w in self.headline_windows(usage) {
                 let left = remaining_percent(w);
                 if best.is_none() || left < best.unwrap().0 {
                     best = Some((left, w.used_percent));
@@ -100,34 +121,7 @@ impl ProviderSnapshot {
     }
 
     pub fn tightest_left(&self) -> Option<u8> {
-        if self.usage_error.is_some() {
-            return None;
-        }
-        let mut min: Option<u8> = None;
-        for entry in &self.entries {
-            if entry.has_error() {
-                continue;
-            }
-            let Some(usage) = &entry.usage else {
-                continue;
-            };
-            let windows = [
-                usage.primary.as_ref(),
-                usage.secondary.as_ref(),
-                usage.tertiary.as_ref(),
-            ]
-            .into_iter()
-            .flatten()
-            .chain(usage.extra_rate_windows.iter().map(|w| &w.window));
-            for w in windows {
-                let left = remaining_percent(w);
-                min = Some(match min {
-                    Some(m) => m.min(left),
-                    None => left,
-                });
-            }
-        }
-        min
+        self.tightest().map(|(left, _)| left)
     }
 }
 
@@ -188,6 +182,7 @@ impl Store {
     }
 
     /// Store-wide tightest window (left%, used%).
+    #[allow(dead_code)]
     pub fn tightest(&self) -> Option<(u8, f64)> {
         self.providers
             .values()
@@ -240,7 +235,6 @@ mod tests {
 
     const AG: &str = include_str!("../samples/antigravity.json");
     const AG_COST: &str = include_str!("../samples/antigravity-cost.json");
-    const CLAUDE: &str = include_str!("../samples/claude.json");
 
     fn now() -> DateTime<Utc> {
         Utc::now()
@@ -322,6 +316,15 @@ mod tests {
         std::fs::write(&path, "{").unwrap();
         assert!(Store::load_cache(&path).providers.is_empty());
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn zai_overview_uses_token_quota_not_mcp() {
+        let mut store = Store::default();
+        let entries = crate::zai::parse_quota_response(include_str!("../samples/zai-quota-live.json")).unwrap();
+        store.apply_usage("zai", &Ok(entries));
+        let zai = store.providers.get("zai").unwrap();
+        assert_eq!(zai.tightest_left(), Some(96));
     }
 
     #[test]
