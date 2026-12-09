@@ -1,4 +1,4 @@
-# LLM Watch (`v0.2.0-beta.3`)
+# LLM Watch (`v0.2.0-beta.4`)
 
 A native Linux GTK4 / libadwaita AI usage & cost watch modeled after macOS [CodexBar](https://github.com/steipete/CodexBar) — built for GNOME / Wayland & X11 desktops, combining a borderless CodexBar-style popover overlay with a top-bar `[Logo] 85%` panel indicator.
 
@@ -14,7 +14,7 @@ Powered by a **hybrid engine**:
 |---|---|---|
 | ![Overview](docs/screenshots/overview.png) | ![Antigravity](docs/screenshots/antigravity.png) | ![z.ai / GLM](docs/screenshots/zai.png) |
 
-## Highlights (`v0.2.0-beta.3` Beta)
+## Highlights (`v0.2.0-beta.4` Beta)
 
 - **Top-Bar Panel Indicator (`[Logo] 85%`)** — Displays the tightest active provider's vector logo + status dot and crisp `XAyatanaLabel` percentage (`85%`) in the GNOME top bar via StatusNotifierItem.
 - **Borderless Overlay Popover** — Compact `356×660` undecorated overlay with icon-above-label tabs (`Overview` + enabled providers with colored accent underlines), crossfade transitions, outside-focus auto-dismiss, and pinned `Refresh` / `Settings…` / `Quit` footer rows.
@@ -27,23 +27,21 @@ Powered by a **hybrid engine**:
 
 ### Option A: Pre-built Linux x86\_64 Binary (Recommended)
 
-Download the latest beta tarball from [GitHub Releases](https://github.com/tamzidpeace/llm-watch/releases/tag/v0.2.0-beta.3):
+Download the latest beta tarball from [GitHub Releases](https://github.com/tamzidpeace/llm-watch/releases/tag/v0.2.0-beta.4):
 
 ```bash
-curl -LO https://github.com/tamzidpeace/llm-watch/releases/download/v0.2.0-beta.3/llm-watch-v0.2.0-beta.3-linux-x86_64.tar.gz
-curl -LO https://github.com/tamzidpeace/llm-watch/releases/download/v0.2.0-beta.3/SHA256SUMS.txt
+curl -LO https://github.com/tamzidpeace/llm-watch/releases/download/v0.2.0-beta.4/llm-watch-v0.2.0-beta.4-linux-x86_64.tar.gz
+curl -LO https://github.com/tamzidpeace/llm-watch/releases/download/v0.2.0-beta.4/SHA256SUMS.txt
 sha256sum -c SHA256SUMS.txt
 
-tar -xzf llm-watch-v0.2.0-beta.3-linux-x86_64.tar.gz
-cd llm-watch-v0.2.0-beta.3-linux-x86_64
-install -Dm755 llm-watch ~/.local/bin/llm-watch
-install -Dm644 data/llm-watch.svg ~/.local/share/icons/hicolor/scalable/apps/llm-watch.svg
-mkdir -p ~/.local/share/applications
-sed "s|@EXEC@|$HOME/.local/bin/llm-watch|g" data/llm-watch.desktop.in > ~/.local/share/applications/llm-watch.desktop
-gtk-update-icon-cache -f -t ~/.local/share/icons/hicolor 2>/dev/null || true
+tar -xzf llm-watch-v0.2.0-beta.4-linux-x86_64.tar.gz
+cd llm-watch-v0.2.0-beta.4-linux-x86_64
+./install.sh
 ```
 
-Runtime requirements: GTK4 (`libgtk-4-1`), libadwaita (`libadwaita-1-0`), GNOME AppIndicator extension (enabled by default on Ubuntu), and optionally `codexbar` on `PATH` for non-z.ai providers.
+`./install.sh` installs `llm-watch`, its desktop launcher & icon, and **automatically downloads & verifies the `codexbar` CLI** (`v0.85.0`) into `~/.local/bin/codexbar` if it is not already installed (set `SKIP_CODEXBAR=1 ./install.sh` to skip).
+
+Runtime requirements: GTK4 (`libgtk-4-1`), libadwaita (`libadwaita-1-0`), and GNOME AppIndicator extension (enabled by default on Ubuntu).
 
 ### Option B: Build from Source
 
@@ -83,7 +81,7 @@ Detailed per-provider setup and metrics live in [docs/PROVIDERS.md](docs/PROVIDE
 - [Providers Guide](docs/PROVIDERS.md) — Core & popular provider setup, native vs CLI engine, available charts
 - [Configuration Reference](docs/CONFIGURATION.md) — `config.toml`, `secrets.toml` (`0600`), cache, CLI flags, shortcuts
 - [Troubleshooting](docs/TROUBLESHOOTING.md) — AppIndicator icon/label checks, Wayland behavior, `codexbar diagnose`
-- [Changelog](CHANGELOG.md) — Release history (`v0.2.0-beta.3`, `v0.2.0-beta.2`, `v0.2.0-beta.1`, `v0.1.0`)
+- [Changelog](CHANGELOG.md) — Release history (`v0.2.0-beta.4`, `v0.2.0-beta.3`, `v0.2.0-beta.2`, `v0.2.0-beta.1`, `v0.1.0`)
 - [Architecture & CodexBar Deep Dive](REPORT.md)
 
 ## Development

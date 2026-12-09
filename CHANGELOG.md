@@ -2,6 +2,12 @@
 
 All notable changes to **LLM Watch** (formerly **LLM Meter**) are documented in this file.
 
+## [v0.2.0-beta.4] - 2026-12-09
+
+### Added
+- **Zero-Friction `codexbar` CLI Auto-Install** (`install.sh`): automatically downloads and SHA-256 verifies `CodexBarCLI` (`v0.85.0`) into `~/.local/lib/codexbar-cli` + `~/.local/bin/codexbar` whenever `codexbar` is not already installed (`SKIP_CODEXBAR=1` opts out).
+- **Unified Installer for Tarballs & Source Builds**: bundled `install.sh` directly inside the Linux x86_64 release tarball so both binary and source installs are a single `./install.sh` step without requiring Rust/Cargo for tarball users.
+
 ## [v0.2.0-beta.3] - 2026-12-09
 
 ### Fixed

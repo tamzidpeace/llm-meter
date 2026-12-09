@@ -1,6 +1,6 @@
 # Installation Guide
 
-This guide covers installing **LLM Watch (`v0.2.0-beta.3`)** on Linux desktops (tested on Ubuntu 24.04 GNOME 46, Wayland and X11).
+This guide covers installing **LLM Watch (`v0.2.0-beta.4`)** on Linux desktops (tested on Ubuntu 24.04 GNOME 46, Wayland and X11).
 
 ---
 
@@ -17,7 +17,7 @@ sudo apt update && sudo apt install -y libgtk-4-1 libadwaita-1-0
 ### 2. Download, verify, and install
 
 ```bash
-VERSION="v0.2.0-beta.3"
+VERSION="v0.2.0-beta.4"
 curl -LO "https://github.com/tamzidpeace/llm-watch/releases/download/${VERSION}/llm-watch-${VERSION}-linux-x86_64.tar.gz"
 curl -LO "https://github.com/tamzidpeace/llm-watch/releases/download/${VERSION}/SHA256SUMS.txt"
 
@@ -25,14 +25,10 @@ sha256sum -c SHA256SUMS.txt
 
 tar -xzf "llm-watch-${VERSION}-linux-x86_64.tar.gz"
 cd "llm-watch-${VERSION}-linux-x86_64"
-
-install -Dm755 llm-watch ~/.local/bin/llm-watch
-install -Dm644 data/llm-watch.svg ~/.local/share/icons/hicolor/scalable/apps/llm-watch.svg
-mkdir -p ~/.local/share/applications
-sed "s|@EXEC@|$HOME/.local/bin/llm-watch|g" data/llm-watch.desktop.in > ~/.local/share/applications/llm-watch.desktop
-gtk-update-icon-cache -f -t ~/.local/share/icons/hicolor 2>/dev/null || true
-update-desktop-database ~/.local/share/applications 2>/dev/null || true
+./install.sh
 ```
+
+`./install.sh` detects the pre-built `./llm-watch` binary (no Rust/Cargo required), installs the launcher & icon, and **automatically downloads & SHA-256 verifies `codexbar` CLI** (`v0.85.0`) into `~/.local/bin/codexbar` if missing (pass `SKIP_CODEXBAR=1 ./install.sh` to skip).
 
 Make sure `~/.local/bin` is in your `PATH` (add `export PATH="$HOME/.local/bin:$PATH"` to `~/.bashrc` or `~/.profile` if needed).
 
@@ -74,13 +70,14 @@ cd llm-watch
 - Binary: `~/.local/bin/llm-watch`
 - Icon: `~/.local/share/icons/hicolor/scalable/apps/llm-watch.svg`
 - Desktop launcher: `~/.local/share/applications/llm-watch.desktop`
+- Data engine (if missing): `~/.local/bin/codexbar` (`~/.local/lib/codexbar-cli/`)
 
 ---
 
-## Optional Engine: `codexbar` CLI
+## `codexbar` CLI Engine
 
 `z.ai / GLM` works **100% natively in Rust** without `codexbar`.
-For **Antigravity, Claude, Gemini, OpenAI Codex, Cursor, Copilot, OpenRouter, and DeepSeek**, install the Linux `codexbar` CLI (tested with **v0.85.0**) from [steipete/CodexBar Releases](https://github.com/steipete/CodexBar/releases) and place `codexbar` on your `PATH` (or configure `general.codexbar_path` in `config.toml`).
+For **Antigravity, Claude, Gemini, OpenAI Codex, Cursor, Copilot, OpenRouter, and DeepSeek**, `./install.sh` automatically installs the Linux `codexbar` CLI (**v0.85.0**, SHA-256 verified) from [steipete/CodexBar Releases](https://github.com/steipete/CodexBar/releases) whenever `codexbar` is not already present on your system.
 
 Verify `codexbar` works:
 
