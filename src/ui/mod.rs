@@ -82,23 +82,22 @@ impl Ui {
         let overview_tab = tab_view.append(overview.root());
         overview_tab.set_title("Overview");
 
-        let mut settings_page = None;
-        if let Some(env) = settings_env {
-            let page = crate::settings::build_settings_page(env);
-            let tab = tab_view.append(page.widget());
-            tab.set_title("Settings");
-            settings_page = Some(page);
-        }
-
         let mut ui = Self {
             window,
             tab_view,
             overview,
-            settings: settings_page,
+            settings: None,
             pages: BTreeMap::new(),
         };
         for p in &cfg.providers.enabled {
             ui.ensure_page(p);
+        }
+        // Settings tab lands after the provider tabs (plan Task 10).
+        if let Some(env) = settings_env {
+            let page = crate::settings::build_settings_page(env);
+            let tab = ui.tab_view.append(page.widget());
+            tab.set_title("Settings");
+            ui.settings = Some(page);
         }
         ui
     }

@@ -16,7 +16,6 @@ cargo build --release
 BIN_DIR="$HOME/.local/bin"
 APP_DIR="$HOME/.local/share/applications"
 ICON_DIR="$HOME/.local/share/icons/hicolor/scalable/apps"
-AUTOSTART_DIR="$HOME/.config/autostart"
 
 echo "==> Installing binary to $BIN_DIR/llm-meter"
 install -D target/release/llm-meter "$BIN_DIR/llm-meter"
@@ -27,10 +26,6 @@ mkdir -p "$APP_DIR"
 sed "s|@EXEC@|$BIN_DIR/llm-meter|g" data/llm-meter.desktop.in > "$APP_DIR/llm-meter.desktop"
 
 command -v update-desktop-database >/dev/null && update-desktop-database "$APP_DIR" || true
-
-echo "==> Writing autostart entry ($AUTOSTART_DIR)"
-mkdir -p "$AUTOSTART_DIR"
-sed "s|@EXEC@|$BIN_DIR/llm-meter|g" data/llm-meter.desktop.in > "$AUTOSTART_DIR/llm-meter.desktop"
 
 command -v codexbar >/dev/null || {
     echo "" >&2

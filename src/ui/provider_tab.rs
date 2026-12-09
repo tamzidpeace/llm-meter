@@ -147,6 +147,21 @@ impl ProviderPage {
             self.body.append(&section);
         }
 
+        // CLI-reported error entries (exit-0 JSON, error field set) get their
+        // own cards — spec Goal 5 / Review Focus 3: never a blank fresh tab.
+        for entry in entries.iter().filter(|e| e.has_error()) {
+            let msg = entry
+                .error
+                .as_ref()
+                .and_then(|e| e.message.clone())
+                .unwrap_or_else(|| "unknown provider error".into());
+            self.body.append(&error_card(
+                "Provider error",
+                &msg,
+                remedy_hint(&self.provider, &msg),
+            ));
+        }
+
         // Cost strip (tokens-first; dollar amounts only where the CLI prices them).
         if let Some(cost) = &snap.cost {
             let strip = self.cost_strip(cost);
@@ -204,7 +219,8 @@ impl ProviderPage {
 
         let today = cost
             .daily
-            .last()
+            .iter()
+            .max_by_key(|d| d.date)
             .map(|d| fmt::fmt_tokens(d.total_tokens))
             .unwrap_or_else(|| "0".into());
         let l30 = cost
@@ -232,5 +248,50 @@ impl ProviderPage {
         box_.append(&grid);
 
         box_.upcast()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    static GTK: std::sync::Once = std::sync::Once::new();
+
+    fn gtk_once() {
+        GTK.call_once(|| gtk::init().expect("gtk init for tests"));
+    }
+
+    /// Review Critical 2: CLI-reported error entries (exit-0 JSON with an
+    /// error field — samples/claude.json shape) must render an error card,
+    /// never a blank fresh-looking tab.
+    #[test]
+    fn error_entry_renders_card_not_blank() {
+        gtk_once();
+        let page = ProviderPage::new("claude");
+        let mut snap = ProviderSnapshot::new("claude");
+        snap.entries = crate::models::parse_usage(include_str!("../../samples/claude.json")).unwrap();
+        snap.updated_at = Some(chrono::Utc::now());
+        page.apply(&snap, chrono::Utc::now(), 80.0, 95.0, 300);
+
+        let needle = "Missing Current session";
+        assert!(
+            find_label(page.root().upcast_ref::<gtk::Widget>(), needle),
+            "error entry message '{needle}' must render somewhere in the page"
+        );
+    }
+
+    fn find_label(widget: &gtk::Widget, needle: &str) -> bool {
+        if let Some(label) = widget.dynamic_cast_ref::<gtk::Label>() {
+            if label.text().contains(needle) {
+                return true;
+            }
+        }
+        let mut hit = false;
+        let mut child = widget.first_child();
+        while let Some(c) = child {
+            hit = hit || find_label(&c, needle);
+            child = c.next_sibling();
+        }
+        hit
     }
 }

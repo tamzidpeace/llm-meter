@@ -34,7 +34,7 @@ impl std::fmt::Display for CliError {
             CliError::Timeout => write!(f, "codexbar call timed out"),
             CliError::Crashed { signal } => write!(
                 f,
-                "codexbar CLI crashed (terminated by signal {signal}) — upstream bug; try `codexbar diagnose --provider <provider>` or update the CLI"
+                "codexbar CLI crashed (terminated by signal {signal}) — upstream bug; run `codexbar diagnose` for this provider or update the CLI"
             ),
             CliError::NonZero { stderr } => {
                 let s = stderr.trim();
@@ -108,7 +108,10 @@ impl Cli {
         cmd.args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+            .stderr(Stdio::piped())
+            // A timed-out call must not leave an orphan doing network work
+            // (Claude's probe times out on every poll without a login).
+            .kill_on_drop(true);
 
         // Linux can transiently refuse exec with ETXTBSY ("Text file busy")
         // when a freshly written file is exec'd immediately after — retry briefly.
@@ -285,6 +288,46 @@ mod tests {
     // SIGSEGV = 11 on x86_64 Linux; keep the test free of libc dep.
     fn libc_like_sigsegv() -> i32 {
         11
+    }
+
+    #[tokio::test]
+    async fn timeout_kills_child_process() {
+        let dir = std::env::temp_dir().join(format!(
+            "llm-meter-kill-{}-{}",
+            std::process::id(),
+            fastrand::u64(..)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pidfile = dir.join("pid");
+        let script = dir.join("fake-codexbar");
+        std::fs::write(
+            &script,
+            format!(
+                "#!/usr/bin/env bash\necho $$ > '{}'\nsleep 30\n",
+                pidfile.display()
+            ),
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let cli = Cli { binary: script, timeout: Duration::from_millis(300) };
+        match cli.usage("antigravity").await.unwrap_err() {
+            CliError::Timeout => {}
+            other => panic!("expected Timeout, got {other:?}"),
+        }
+
+        // The child must be dead shortly after the timeout (kill_on_drop).
+        let pid = std::fs::read_to_string(&pidfile).unwrap().trim().to_string();
+        let proc_path = std::path::PathBuf::from("/proc").join(&pid);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while proc_path.exists() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "child pid {pid} still alive 3s after timeout — process leak"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
     }
 
     #[tokio::test]

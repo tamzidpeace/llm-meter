@@ -26,5 +26,12 @@ pub fn build(app: &adw::Application) -> (adw::Window, adw::TabView) {
         .build();
     window.set_application(Some(app));
 
+    // Tray-resident behavior: closing the window keeps the badge + pollers
+    // alive; Quit lives in the tray menu.
+    window.connect_close_request(|window| {
+        window.set_visible(false);
+        gtk::glib::Propagation::Stop
+    });
+
     (window, tabs)
 }

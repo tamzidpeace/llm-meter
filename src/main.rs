@@ -40,6 +40,8 @@ struct DrainCtx {
     req_tx: tokio::sync::mpsc::UnboundedSender<RefreshReq>,
     tray_upd_tx: tokio::sync::mpsc::UnboundedSender<(Option<u8>, Option<f64>)>,
     app: adw::Application,
+    /// --fake-data mode: never persist fixture numbers to the real cache.
+    fake: bool,
 }
 
 fn main() -> glib::ExitCode {
@@ -57,7 +59,17 @@ fn main() -> glib::ExitCode {
         .application_id("io.github.tamzidpeace.LLMMeter")
         .build();
 
-    app.connect_activate(|app| {
+    // One Ui for the whole process; re-activation (second launch, tray Open)
+    // just presents the existing window instead of duplicating everything.
+    let ui = Rc::new(RefCell::new(None::<ui::Ui>));
+    let ui_for_activate = Rc::clone(&ui);
+
+    app.connect_activate(move |app| {
+        if let Some(existing) = ui_for_activate.borrow().as_ref() {
+            existing.show();
+            return;
+        }
+
         let config_existed = config_path().exists();
         let cfg = Rc::new(RefCell::new(config::Config::load(&config_path())));
 
@@ -81,8 +93,6 @@ fn main() -> glib::ExitCode {
         };
 
         let fake = std::env::args().any(|a| a == "--fake-data");
-        let zai_notify = Arc::new(tokio::sync::Notify::new());
-        let mut zai_for_settings = zai_notify.clone();
 
         if !fake {
             let refreshes: BTreeMap<String, Arc<tokio::sync::Notify>> = cfg
@@ -92,8 +102,6 @@ fn main() -> glib::ExitCode {
                 .iter()
                 .map(|p| (p.clone(), Arc::new(tokio::sync::Notify::new())))
                 .collect();
-            // Settings' z.ai save triggers the same notify the poller waits on.
-            zai_for_settings = refreshes.get("zai").cloned().unwrap_or(zai_notify);
 
             // First run: enable providers in codexbar config so aggregated
             // calls / `serve` behave (design doc ground truth).
@@ -125,7 +133,6 @@ fn main() -> glib::ExitCode {
             cli,
             handle: rt.handle().clone(),
             req_tx: req_tx_settings,
-            zai_refresh: zai_for_settings,
             notice_tx: notice_tx.clone(),
             config_path: config_path(),
             autostart_dir: home_dir().join(".config/autostart"),
@@ -174,6 +181,7 @@ fn main() -> glib::ExitCode {
             req_tx: req_tx.clone(),
             tray_upd_tx,
             app: app.clone(),
+            fake,
         };
         show_and_drain(ctx);
 
@@ -197,6 +205,7 @@ fn show_and_drain(ctx: DrainCtx) {
         req_tx,
         tray_upd_tx,
         app,
+        fake,
     } = ctx;
 
     if let Some(u) = ui.borrow().as_ref() {
@@ -264,9 +273,12 @@ fn show_and_drain(ctx: DrainCtx) {
                 }
                 let _ = tray_upd_tx.send(s_ref.tightest().map(|(l, u)| (Some(l), Some(u))).unwrap_or((None, None)));
             }
-            let s_ref = store.borrow();
-            if let Err(e) = s_ref.save_cache(&cache) {
-                tracing::warn!(error = %e, "cache save failed");
+            // Plan Task 8: fake-data mode must never persist fixture numbers.
+            if !fake {
+                let s_ref = store.borrow();
+                if let Err(e) = s_ref.save_cache(&cache) {
+                    tracing::warn!(error = %e, "cache save failed");
+                }
             }
         }
         glib::ControlFlow::Continue

@@ -8,7 +8,6 @@ use adw::prelude::*;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::Arc;
 
 use crate::cli::Cli;
 use crate::config::Config;
@@ -44,7 +43,6 @@ pub struct SettingsEnv {
     pub cli: Cli,
     pub handle: tokio::runtime::Handle,
     pub req_tx: tokio::sync::mpsc::UnboundedSender<RefreshReq>,
-    pub zai_refresh: Arc<tokio::sync::Notify>,
     pub notice_tx: std::sync::mpsc::Sender<String>,
     pub config_path: PathBuf,
     pub autostart_dir: PathBuf,
@@ -53,6 +51,8 @@ pub struct SettingsEnv {
 pub struct SettingsPage {
     page: adw::PreferencesPage,
     notice: gtk::Label,
+    save_btn: gtk::Button,
+    key_row: adw::PasswordEntryRow,
 }
 
 impl SettingsPage {
@@ -62,6 +62,11 @@ impl SettingsPage {
 
     pub fn set_notice(&self, text: &str) {
         self.notice.set_label(text);
+        // Any notice means the save task finished (success or failure).
+        self.save_btn.set_sensitive(true);
+        if text.starts_with("API key saved") {
+            self.key_row.set_text("");
+        }
     }
 }
 
@@ -138,21 +143,22 @@ pub fn build_settings_page(env: SettingsEnv) -> SettingsPage {
         let cli = env.cli.clone();
         let handle = env.handle.clone();
         let req_tx = env.req_tx.clone();
-        let zai_refresh = env.zai_refresh.clone();
         let notice_tx = env.notice_tx.clone();
 
-        save_btn.connect_clicked(move |btn| {
-            let key = key_row.text().to_string();
+        let btn_in_closure = save_btn.clone();
+        let key_in_closure = key_row.clone();
+        save_btn.connect_clicked(move |_btn| {
+            let key = key_in_closure.text().to_string();
             if key.trim().is_empty() {
                 let _ = notice_tx.send("Enter a key first.".into());
                 return;
             }
-            btn.set_sensitive(false);
+            key_in_closure.set_text(""); // captured above; never echoed back to screen
+            btn_in_closure.set_sensitive(false); // stays disabled until the result notice
             let _ = notice_tx.send("Saving key…".into());
 
             let cli = cli.clone();
             let req_tx = req_tx.clone();
-            let zai_refresh = zai_refresh.clone();
             let notice_tx = notice_tx.clone();
             // The key moves into this task and is dropped when done — it is
             // never cloned, logged, or written to disk by our process.
@@ -164,8 +170,8 @@ pub fn build_settings_page(env: SettingsEnv) -> SettingsPage {
                         if let Err(e) = cli.enable("zai").await {
                             tracing::warn!(error = %e, "codexbar config enable zai failed");
                         }
+                        // The forwarder notifies zai's poller — no second notify.
                         let _ = req_tx.send(RefreshReq { provider: Some("zai".into()) });
-                        let _ = zai_refresh.notify_one();
                         let _ = notice_tx.send("API key saved — refreshing z.ai…".into());
                     }
                     Err(e) => {
@@ -173,7 +179,6 @@ pub fn build_settings_page(env: SettingsEnv) -> SettingsPage {
                     }
                 }
             });
-            btn.set_sensitive(true);
         });
     }
     page.add(&zai_group);
@@ -241,7 +246,7 @@ pub fn build_settings_page(env: SettingsEnv) -> SettingsPage {
     }
     page.add(&general_group);
 
-    SettingsPage { page, notice }
+    SettingsPage { page, notice, save_btn, key_row }
 }
 
 #[cfg(test)]

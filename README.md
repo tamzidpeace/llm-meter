@@ -49,9 +49,9 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
 ./install.sh
 ```
 
-Then run `llm-meter` (or find "LLM Meter" in your app grid). To disable
-autostart, use the Settings tab toggle or delete
-`~/.config/autostart/llm-meter.desktop`.
+Then run `llm-meter` (or find "LLM Meter" in your app grid). Enable login
+autostart from the app's Settings tab (writes
+`~/.config/autostart/llm-meter.desktop`).
 
 ## Provider setup
 

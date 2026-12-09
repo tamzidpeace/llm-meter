@@ -196,6 +196,7 @@ impl Store {
     }
 
     pub fn save_cache(&self, path: &Path) -> std::io::Result<()> {
+        use std::os::unix::fs::PermissionsExt;
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
@@ -205,7 +206,12 @@ impl Store {
         };
         let text = serde_json::to_string(&file)
             .map_err(|e| std::io::Error::other(format!("serialize cache: {e}")))?;
-        std::fs::write(path, text)
+        // Atomic write (kill mid-write must not lose last-good data) + 0600:
+        // the cache can carry account identity strings from CLI output.
+        let tmp = path.with_extension("json.tmp");
+        std::fs::write(&tmp, text)?;
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
+        std::fs::rename(&tmp, path)
     }
 
     pub fn load_cache(path: &Path) -> Store {

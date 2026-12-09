@@ -117,8 +117,16 @@ pub fn render_badge(left: Option<u8>, used_of_tightest: Option<f64>) -> ksni::Ic
         };
         cr.set_source_rgb(0.92, 0.92, 0.92);
         cr.select_font_face("Sans", gtk::cairo::FontSlant::Normal, gtk::cairo::FontWeight::Bold);
-        cr.set_font_size(40.0);
-        let ext = cr.text_extents(&text).expect("text extents");
+        // Shrink until "100%" fits inside the ring (96px canvas, ~84px usable).
+        let mut font_size = 40.0f64;
+        let ext = loop {
+            cr.set_font_size(font_size);
+            let e = cr.text_extents(&text).expect("text extents");
+            if e.width() <= 80.0 || font_size <= 22.0 {
+                break e;
+            }
+            font_size -= 4.0;
+        };
         let x = (size as f64 - ext.width()) / 2.0;
         let y = (size as f64 + ext.height()) / 2.0;
         cr.move_to(x, y);
