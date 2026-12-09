@@ -6,6 +6,7 @@ mod config;
 mod fmt;
 mod models;
 mod state;
+mod ui;
 
 use gtk4 as gtk;
 use gtk::glib;
@@ -20,32 +21,17 @@ fn main() -> glib::ExitCode {
         .build();
 
     app.connect_activate(|app| {
-        let tabs = adw::TabView::new();
-        let tab_bar = adw::TabBar::new();
-        tab_bar.set_view(Some(&tabs));
-        tab_bar.set_autohide(false);
-
-        let header = adw::HeaderBar::new();
-        header.set_title_widget(Some(&tab_bar));
-
-        let content = adw::ToolbarView::new();
-        content.add_top_bar(&header);
-        content.set_content(Some(&tabs));
-
-        let placeholder = gtk::Label::new(Some("No data yet"));
-        placeholder.set_valign(gtk::Align::Center);
-        let page = tabs.append(&placeholder);
-        page.set_title("Overview");
-
-        let window = adw::Window::builder()
-            .title("LLM Meter")
-            .default_width(480)
-            .default_height(720)
-            .content(&content)
-            .build();
-        window.set_application(Some(app));
-        window.present();
+        let cfg = config::Config::load(&config_path());
+        let ui = ui::Ui::new(app, &cfg);
+        ui.show();
+        // v0.1: Ui lives for the whole process; Task 8 adds shared wiring.
+        std::mem::forget(ui);
     });
 
     app.run()
+}
+
+fn config_path() -> std::path::PathBuf {
+    let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
+    std::path::PathBuf::from(home).join(".config/llm-meter/config.toml")
 }

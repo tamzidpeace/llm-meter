@@ -272,10 +272,4 @@ mod tests {
         }
     }
 
-    #[allow(dead_code)]
-    fn display_smoke() {
-        let e = CliError::NotFound;
-        let _: String = e.to_string();
-        let _ = Path::new("x");
-    }
 }
