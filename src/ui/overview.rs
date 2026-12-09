@@ -43,6 +43,7 @@ impl OverviewPage {
         now: chrono::DateTime<chrono::Utc>,
         warn: f64,
         critical: f64,
+        max_age_secs: u64,
     ) {
         // Rebuild from scratch — few providers, cheap, avoids stale rows.
         while let Some(child) = self.list.first_child() {
@@ -68,7 +69,7 @@ impl OverviewPage {
             name.add_css_class("heading");
             row.append(&name);
 
-            let status = snap.status(now, 300);
+            let status = snap.status(now, max_age_secs);
             let dot_class = match (status, snap.tightest_left()) {
                 (EntryStatus::Errored, _) => "status-dot-error",
                 (EntryStatus::Stale, _) => "status-dot-stale",

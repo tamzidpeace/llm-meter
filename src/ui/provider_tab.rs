@@ -73,6 +73,7 @@ impl ProviderPage {
         now: chrono::DateTime<chrono::Utc>,
         warn: f64,
         critical: f64,
+        max_age_secs: u64,
     ) {
         // Rebuild the body; title + status label above it stay in place.
         while let Some(child) = self.body.first_child() {
@@ -80,7 +81,7 @@ impl ProviderPage {
         }
 
         // Status line
-        match snap.status(now, 300) {
+        match snap.status(now, max_age_secs) {
             EntryStatus::Errored => {
                 let msg = snap
                     .usage_error

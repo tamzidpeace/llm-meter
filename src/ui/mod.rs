@@ -102,6 +102,8 @@ impl Ui {
     /// Push the whole store into every page + the overview (the glib receiver
     /// calls this after each event batch).
     pub fn sync(&mut self, store: &Store, now: chrono::DateTime<chrono::Utc>, cfg: &Config) {
+        // Design doc: stale = older than 3x the usage interval.
+        let max_age = 3 * cfg.general.usage_interval_secs;
         for (provider, snap) in &store.providers {
             self.ensure_page(provider);
             if let Some(page) = self.pages.get_mut(provider) {
@@ -110,10 +112,11 @@ impl Ui {
                     now,
                     cfg.general.warn_percent,
                     cfg.general.critical_percent,
+                    max_age,
                 );
             }
         }
-        self.overview.apply(store, now, cfg.general.warn_percent, cfg.general.critical_percent);
+        self.overview.apply(store, now, cfg.general.warn_percent, cfg.general.critical_percent, max_age);
     }
 
     pub fn mark_refreshing(&mut self, provider: &str) {
