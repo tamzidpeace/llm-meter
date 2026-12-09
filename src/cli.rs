@@ -180,7 +180,7 @@ mod tests {
         let args_log = dir.join("args.log");
         let keyfile = dir.join("keyfile");
         let fix_line = fixture
-            .map(|f| dir.join("fixture.json").to_string_lossy().into_owned())
+            .map(|_f| dir.join("fixture.json").to_string_lossy().into_owned())
             .unwrap_or_default();
         if let Some(f) = fixture {
             std::fs::write(dir.join("fixture.json"), f).unwrap();

@@ -6,7 +6,7 @@
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::Deserialize;
 
-#[derive(Debug, Clone, Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UsageEntry {
     pub provider: String,
@@ -22,7 +22,7 @@ pub struct UsageEntry {
     pub error: Option<ErrorInfo>,
 }
 
-#[derive(Debug, Clone, Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RateWindowLabels {
     #[serde(default)]
@@ -31,7 +31,7 @@ pub struct RateWindowLabels {
     pub secondary: Option<String>,
 }
 
-#[derive(Debug, Clone, Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Usage {
     #[serde(default)]
@@ -50,7 +50,7 @@ pub struct Usage {
     pub plan_name: Option<String>,
 }
 
-#[derive(Debug, Clone, Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExtraWindow {
     #[serde(default)]
@@ -60,7 +60,7 @@ pub struct ExtraWindow {
     pub window: RateWindow,
 }
 
-#[derive(Debug, Clone, Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RateWindow {
     pub used_percent: f64,
@@ -72,7 +72,7 @@ pub struct RateWindow {
     pub reset_description: Option<String>,
 }
 
-#[derive(Debug, Clone, Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ErrorInfo {
     #[serde(default)]
@@ -83,7 +83,7 @@ pub struct ErrorInfo {
     pub message: Option<String>,
 }
 
-#[derive(Debug, Clone, Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CostEntry {
     #[serde(default)]
@@ -104,7 +104,7 @@ pub struct CostEntry {
     pub history_days: Option<u32>,
 }
 
-#[derive(Debug, Clone, Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DailyCost {
     pub date: NaiveDate,
@@ -123,14 +123,14 @@ pub struct DailyCost {
     pub model_breakdowns: Vec<ModelBreakdown>,
 }
 
-#[derive(Debug, Clone, Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelBreakdown {
     pub model_name: String,
     pub total_tokens: u64,
 }
 
-#[derive(Debug, Clone, Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Totals {
     #[serde(default)]
@@ -149,7 +149,7 @@ pub struct Totals {
     pub coverage: Option<Coverage>,
 }
 
-#[derive(Debug, Clone, Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Coverage {
     #[serde(default)]
