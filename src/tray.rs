@@ -7,28 +7,34 @@ use gtk4 as gtk;
 use crate::fmt::{status_color, status_rgba};
 use crate::icons::draw_provider_logo;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TrayCmd {
     Toggle,
     RefreshAll,
     Quit,
+    SelectProvider(Option<String>),
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct TrayState {
-    pub tightest_provider: Option<String>,
+    pub active_provider: Option<String>,
+    pub selected_provider: Option<String>,
     pub left: Option<u8>,
-    pub used_of_tightest: Option<f64>,
-    pub summaries: Vec<(String, String)>,
+    pub used: Option<f64>,
+    pub tooltip_desc: String,
+    /// `(provider_id, display_name, formatted_status)`
+    pub summaries: Vec<(String, String, String)>,
 }
 
 #[derive(Clone)]
 pub struct TrayService {
     pub cmd_tx: std::sync::mpsc::Sender<TrayCmd>,
-    pub tightest_provider: Option<String>,
+    pub active_provider: Option<String>,
+    pub selected_provider: Option<String>,
     pub left: Option<u8>,
-    pub used_of_tightest: Option<f64>,
-    pub summaries: Vec<(String, String)>,
+    pub used: Option<f64>,
+    pub tooltip_desc: String,
+    pub summaries: Vec<(String, String, String)>,
 }
 
 impl ksni::Tray for TrayService {
@@ -56,18 +62,22 @@ impl ksni::Tray for TrayService {
             icon_name: String::new(),
             icon_pixmap: Vec::new(),
             title: "LLM Watch".into(),
-            description: match self.left {
-                Some(l) => format!("Tightest quota: {l}% left"),
-                None => "No live quota data".into(),
+            description: if self.tooltip_desc.is_empty() {
+                match self.left {
+                    Some(l) => format!("Quota: {l}% left"),
+                    None => "No live quota data".into(),
+                }
+            } else {
+                self.tooltip_desc.clone()
             },
         }
     }
 
     fn icon_pixmap(&self) -> Vec<ksni::Icon> {
         vec![render_badge(
-            self.tightest_provider.as_deref(),
+            self.active_provider.as_deref(),
             self.left,
-            self.used_of_tightest,
+            self.used,
         )]
     }
 
@@ -91,16 +101,34 @@ impl ksni::Tray for TrayService {
             ..Default::default()
         }));
         items.push(Separator);
-        if !self.summaries.is_empty() {
-            for (name, val) in &self.summaries {
-                items.push(Standard(StandardItem {
-                    label: format!("{name} · {val}"),
-                    enabled: false,
-                    ..Default::default()
-                }));
-            }
-            items.push(Separator);
+
+        let ov_prefix = if self.selected_provider.is_none() {
+            "● "
+        } else {
+            "  "
+        };
+        items.push(Standard(StandardItem {
+            label: format!("{ov_prefix}Overview (Tightest)"),
+            activate: Box::new(|s: &mut Self| {
+                let _ = s.cmd_tx.send(TrayCmd::SelectProvider(None));
+            }),
+            ..Default::default()
+        }));
+
+        for (id, name, val) in &self.summaries {
+            let selected = self.selected_provider.as_deref() == Some(id.as_str());
+            let prefix = if selected { "● " } else { "  " };
+            let pid = id.clone();
+            items.push(Standard(StandardItem {
+                label: format!("{prefix}{name} · {val}"),
+                activate: Box::new(move |s: &mut Self| {
+                    let _ = s.cmd_tx.send(TrayCmd::SelectProvider(Some(pid.clone())));
+                }),
+                ..Default::default()
+            }));
         }
+        items.push(Separator);
+
         items.push(Standard(StandardItem {
             label: "Refresh all".into(),
             activate: Box::new(|s: &mut Self| {
@@ -206,13 +234,26 @@ mod tests {
         let (tx, _rx) = std::sync::mpsc::channel();
         let mut svc = TrayService {
             cmd_tx: tx,
-            tightest_provider: Some("zai".into()),
+            active_provider: Some("zai".into()),
+            selected_provider: Some("zai".into()),
             left: Some(85),
-            used_of_tightest: Some(15.0),
-            summaries: vec![],
+            used: Some(15.0),
+            tooltip_desc: "z.ai / GLM: 85% left".into(),
+            summaries: vec![("zai".into(), "z.ai / GLM".into(), "85% left".into())],
         };
         assert_eq!(svc.x_ayatana_label(), "85%");
         assert_eq!(svc.x_ayatana_label_guide(), "100%");
+        let menu = svc.menu();
+        let labels: Vec<String> = menu
+            .into_iter()
+            .filter_map(|m| match m {
+                ksni::MenuItem::Standard(s) => Some(s.label),
+                _ => None,
+            })
+            .collect();
+        assert!(labels.iter().any(|l| l == "  Overview (Tightest)"));
+        assert!(labels.iter().any(|l| l == "● z.ai / GLM · 85% left"));
+
         svc.left = None;
         assert_eq!(svc.x_ayatana_label(), "–");
     }

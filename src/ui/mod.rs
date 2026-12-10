@@ -20,6 +20,7 @@ use crate::config::Config;
 use crate::icons;
 use crate::poller::PollerCmd;
 use crate::providers::{accent_rgb, display_name};
+use crate::settings::UiCmd;
 use crate::state::Store;
 
 /// CSS progress bar class per provider accent color.
@@ -41,15 +42,19 @@ pub const APP_CSS: &str = "
   border: 1px solid alpha(white, 0.14);
   border-radius: 12px;
 }
+.drag-grip {
+  background-color: alpha(white, 0.24);
+  border-radius: 3px;
+}
 .tab-strip {
-  padding: 6px 6px 5px 6px;
+  padding: 2px 6px 5px 6px;
 }
 .tab-btn {
-  padding: 4px 6px 3px 6px;
+  padding: 4px 4px 3px 4px;
   border-radius: 8px;
   background-color: transparent;
   color: alpha(white, 0.85);
-  min-width: 64px;
+  min-width: 0;
 }
 .tab-btn:hover {
   background-color: alpha(white, 0.08);
@@ -131,6 +136,24 @@ pub const APP_CSS: &str = "
   padding: 1px 6px;
   opacity: 0.8;
 }
+.metric-pill {
+  padding: 2px 9px;
+  min-height: 22px;
+  font-size: 10.5px;
+  font-weight: 500;
+  border-radius: 10px;
+  background-color: alpha(white, 0.06);
+  color: alpha(white, 0.82);
+}
+.metric-pill:hover {
+  background-color: alpha(white, 0.12);
+}
+.metric-pill-active,
+.metric-pill-active:hover {
+  background-color: #0a84ff;
+  color: #ffffff;
+  font-weight: 600;
+}
 ";
 
 pub fn load_css() {
@@ -143,21 +166,34 @@ pub fn load_css() {
     );
 }
 
+type TabButtonEntry = (gtk::Button, gtk::FlowBoxChild);
+
 fn select_tab_in_strip(
+    window: &adw::Window,
     stack: &gtk::Stack,
-    tab_buttons: &Rc<RefCell<BTreeMap<String, gtk::Button>>>,
+    tab_buttons: &Rc<RefCell<BTreeMap<String, TabButtonEntry>>>,
     name: &str,
 ) {
     if stack.child_by_name(name).is_some() {
         stack.set_visible_child_name(name);
     }
-    for (k, btn) in tab_buttons.borrow().iter() {
+    for (k, (btn, _child)) in tab_buttons.borrow().iter() {
         if k == name {
             btn.add_css_class("tab-btn-active");
         } else {
             btn.remove_css_class("tab-btn-active");
         }
     }
+    window.set_default_size(368, -1);
+}
+
+fn update_tab_strip_columns(
+    tab_strip: &gtk::FlowBox,
+    tab_buttons: &Rc<RefCell<BTreeMap<String, TabButtonEntry>>>,
+) {
+    let count = tab_buttons.borrow().len().clamp(1, 4) as u32;
+    tab_strip.set_min_children_per_line(count);
+    tab_strip.set_max_children_per_line(count);
 }
 
 fn build_tab_button(
@@ -208,13 +244,15 @@ fn build_tab_button(
 
 pub struct Ui {
     pub window: adw::Window,
-    pub tab_strip: gtk::Box,
+    pub tab_strip: gtk::FlowBox,
     pub stack: gtk::Stack,
     pub overview: overview::OverviewPage,
     pub settings: Option<crate::settings::SettingsPage>,
     pub pages: BTreeMap<String, (provider_tab::ProviderPage, gtk::Widget)>,
-    tab_buttons: Rc<RefCell<BTreeMap<String, gtk::Button>>>,
+    tab_buttons: Rc<RefCell<BTreeMap<String, TabButtonEntry>>>,
+    ui_cmd_tx: std::sync::mpsc::Sender<UiCmd>,
     last_shown: Rc<Cell<Option<Instant>>>,
+    suppress_blur_hide: Rc<Cell<bool>>,
 }
 
 impl Ui {
@@ -223,6 +261,7 @@ impl Ui {
         cfg: &Config,
         settings_env: Option<crate::settings::SettingsEnv>,
         cmd_tx: tokio::sync::mpsc::UnboundedSender<PollerCmd>,
+        ui_cmd_tx: std::sync::mpsc::Sender<UiCmd>,
     ) -> Self {
         load_css();
         let window::OverlayWindowParts {
@@ -235,13 +274,39 @@ impl Ui {
         } = window::build(app);
 
         let last_shown: Rc<Cell<Option<Instant>>> = Rc::new(Cell::new(None));
-        let tab_buttons: Rc<RefCell<BTreeMap<String, gtk::Button>>> =
+        let suppress_blur_hide: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+        let tab_buttons: Rc<RefCell<BTreeMap<String, TabButtonEntry>>> =
             Rc::new(RefCell::new(BTreeMap::new()));
 
-        // Auto-dismiss overlay when focus leaves (with 250ms Wayland spawn grace).
+        // Capture pointer presses on the window so Wayland compositor move/resize
+        // grabs (which drop `is-active` cleanly on press/cancel) don't trigger auto-dismiss.
+        let click_guard = gtk::GestureClick::builder()
+            .button(0)
+            .propagation_phase(gtk::PropagationPhase::Capture)
+            .build();
+        let suppress_on_press = Rc::clone(&suppress_blur_hide);
+        click_guard.connect_pressed(move |_, _, _, _| {
+            suppress_on_press.set(true);
+        });
+        let suppress_on_release = Rc::clone(&suppress_blur_hide);
+        click_guard.connect_released(move |_, _, _, _| {
+            suppress_on_release.set(false);
+        });
+        window.add_controller(click_guard);
+
+        // Auto-dismiss overlay when focus leaves (with 250ms Wayland spawn grace
+        // and suppression while a pointer/compositor move/resize grab is active).
         let shown_for_focus = Rc::clone(&last_shown);
+        let suppress_for_focus = Rc::clone(&suppress_blur_hide);
         window.connect_is_active_notify(move |w| {
-            if !w.is_active() && w.is_visible() {
+            if w.is_active() {
+                suppress_for_focus.set(false);
+                return;
+            }
+            if w.is_visible() {
+                if suppress_for_focus.get() {
+                    return;
+                }
                 let recent = shown_for_focus
                     .get()
                     .map(|t| t.elapsed() < Duration::from_millis(250))
@@ -257,10 +322,11 @@ impl Ui {
             let _ = cmd_for_btn.send(PollerCmd::Refresh(None));
         });
 
+        let win_for_set = window.clone();
         let stack_for_set = stack.clone();
         let btns_for_set = Rc::clone(&tab_buttons);
         settings_btn.connect_clicked(move |_| {
-            select_tab_in_strip(&stack_for_set, &btns_for_set, "settings");
+            select_tab_in_strip(&win_for_set, &stack_for_set, &btns_for_set, "settings");
         });
 
         let app_for_quit = app.clone();
@@ -268,22 +334,38 @@ impl Ui {
             app_for_quit.quit();
         });
 
+        let win_for_overview = window.clone();
         let stack_for_overview = stack.clone();
         let btns_for_overview = Rc::clone(&tab_buttons);
+        let ui_tx_overview = ui_cmd_tx.clone();
         let on_select: Rc<dyn Fn(&str)> = Rc::new(move |provider: &str| {
-            select_tab_in_strip(&stack_for_overview, &btns_for_overview, provider);
+            select_tab_in_strip(&win_for_overview, &stack_for_overview, &btns_for_overview, provider);
+            let _ = ui_tx_overview.send(UiCmd::SelectTab {
+                tab: provider.to_string(),
+            });
         });
 
         let overview = overview::OverviewPage::new(on_select);
         stack.add_named(overview.root(), Some("overview"));
         let ov_btn = build_tab_button("overview", "Overview", None);
+        let win_ov = window.clone();
         let stack_ov = stack.clone();
         let btns_ov = Rc::clone(&tab_buttons);
+        let ui_tx_ov = ui_cmd_tx.clone();
         ov_btn.connect_clicked(move |_| {
-            select_tab_in_strip(&stack_ov, &btns_ov, "overview");
+            select_tab_in_strip(&win_ov, &stack_ov, &btns_ov, "overview");
+            let _ = ui_tx_ov.send(UiCmd::SelectTab {
+                tab: "overview".into(),
+            });
         });
-        tab_strip.append(&ov_btn);
-        tab_buttons.borrow_mut().insert("overview".into(), ov_btn);
+        let ov_child = gtk::FlowBoxChild::new();
+        ov_child.set_focusable(false);
+        ov_child.set_child(Some(&ov_btn));
+        tab_strip.insert(&ov_child, -1);
+        tab_buttons
+            .borrow_mut()
+            .insert("overview".into(), (ov_btn, ov_child));
+        update_tab_strip_columns(&tab_strip, &tab_buttons);
 
         let mut ui = Self {
             window: window.clone(),
@@ -293,7 +375,9 @@ impl Ui {
             settings: None,
             pages: BTreeMap::new(),
             tab_buttons: Rc::clone(&tab_buttons),
+            ui_cmd_tx,
             last_shown,
+            suppress_blur_hide: Rc::clone(&suppress_blur_hide),
         };
 
         for p in &cfg.providers.enabled {
@@ -309,7 +393,7 @@ impl Ui {
             settings_btn.set_visible(false);
         }
 
-        select_tab_in_strip(&stack, &tab_buttons, "overview");
+        select_tab_in_strip(&window, &stack, &tab_buttons, "overview");
 
         // Keyboard shortcuts: Escape hide, Ctrl+R refresh all, Ctrl+, settings, Ctrl+Q quit.
         let key_ctrl = gtk::EventControllerKey::new();
@@ -318,8 +402,10 @@ impl Ui {
         let btns_for_key = tab_buttons;
         let win_for_key = window.clone();
         let app_for_key = app.clone();
+        let suppress_for_key = Rc::clone(&suppress_blur_hide);
         key_ctrl.connect_key_pressed(move |_, key, _keycode, state| {
             if key == gtk::gdk::Key::Escape {
+                suppress_for_key.set(false);
                 win_for_key.set_visible(false);
                 return gtk::glib::Propagation::Stop;
             }
@@ -330,7 +416,7 @@ impl Ui {
                         return gtk::glib::Propagation::Stop;
                     }
                     gtk::gdk::Key::comma => {
-                        select_tab_in_strip(&stack_for_key, &btns_for_key, "settings");
+                        select_tab_in_strip(&win_for_key, &stack_for_key, &btns_for_key, "settings");
                         return gtk::glib::Propagation::Stop;
                     }
                     gtk::gdk::Key::q | gtk::gdk::Key::Q => {
@@ -351,7 +437,15 @@ impl Ui {
         if self.pages.contains_key(provider) {
             return;
         }
-        let page = provider_tab::ProviderPage::new(provider);
+        let ui_tx_metric = self.ui_cmd_tx.clone();
+        let on_tray_window: Rc<dyn Fn(&str, Option<String>)> =
+            Rc::new(move |prov: &str, window: Option<String>| {
+                let _ = ui_tx_metric.send(UiCmd::SetTrayWindow {
+                    provider: prov.to_string(),
+                    window,
+                });
+            });
+        let page = provider_tab::ProviderPage::with_tray_window(provider, on_tray_window);
         let widget: gtk::Widget = page.root().clone().upcast();
         self.stack.add_named(&widget, Some(provider));
 
@@ -360,24 +454,34 @@ impl Ui {
             &display_name(provider),
             Some(accent_rgb(provider)),
         );
+        let win_c = self.window.clone();
         let stack_c = self.stack.clone();
         let btns_c = Rc::clone(&self.tab_buttons);
+        let ui_tx_tab = self.ui_cmd_tx.clone();
         let prov = provider.to_string();
         btn.connect_clicked(move |_| {
-            select_tab_in_strip(&stack_c, &btns_c, &prov);
+            select_tab_in_strip(&win_c, &stack_c, &btns_c, &prov);
+            let _ = ui_tx_tab.send(UiCmd::SelectTab { tab: prov.clone() });
         });
-        self.tab_strip.append(&btn);
-        self.tab_buttons.borrow_mut().insert(provider.to_string(), btn);
+        let child = gtk::FlowBoxChild::new();
+        child.set_focusable(false);
+        child.set_child(Some(&btn));
+        self.tab_strip.insert(&child, -1);
+        self.tab_buttons
+            .borrow_mut()
+            .insert(provider.to_string(), (btn, child));
+        update_tab_strip_columns(&self.tab_strip, &self.tab_buttons);
         self.pages.insert(provider.to_string(), (page, widget));
     }
 
     pub fn remove_page(&mut self, provider: &str) {
         if self.stack.visible_child_name().as_deref() == Some(provider) {
-            select_tab_in_strip(&self.stack, &self.tab_buttons, "overview");
+            select_tab_in_strip(&self.window, &self.stack, &self.tab_buttons, "overview");
         }
-        if let Some(btn) = self.tab_buttons.borrow_mut().remove(provider) {
-            self.tab_strip.remove(&btn);
+        if let Some((_btn, child)) = self.tab_buttons.borrow_mut().remove(provider) {
+            self.tab_strip.remove(&child);
         }
+        update_tab_strip_columns(&self.tab_strip, &self.tab_buttons);
         if let Some((_page, widget)) = self.pages.remove(provider) {
             self.stack.remove(&widget);
         }
@@ -395,8 +499,10 @@ impl Ui {
             }
             self.ensure_page(provider);
             if let Some((page, _widget)) = self.pages.get_mut(provider) {
+                let selected_tray_window = cfg.providers.tray_window.get(provider).map(String::as_str);
                 page.apply(
                     snap,
+                    selected_tray_window,
                     now,
                     cfg.general.warn_percent,
                     cfg.general.critical_percent,
@@ -407,6 +513,7 @@ impl Ui {
         self.overview.apply(
             store,
             &cfg.providers.enabled,
+            &cfg.providers.tray_window,
             now,
             cfg.general.warn_percent,
             cfg.general.critical_percent,
@@ -427,11 +534,13 @@ impl Ui {
     }
 
     pub fn show(&self) {
+        self.suppress_blur_hide.set(false);
         self.last_shown.set(Some(Instant::now()));
         self.window.present();
     }
 
     pub fn hide(&self) {
+        self.suppress_blur_hide.set(false);
         self.window.set_visible(false);
     }
 
@@ -444,6 +553,6 @@ impl Ui {
     }
 
     pub fn select_tab(&self, name: &str) {
-        select_tab_in_strip(&self.stack, &self.tab_buttons, name);
+        select_tab_in_strip(&self.window, &self.stack, &self.tab_buttons, name);
     }
 }

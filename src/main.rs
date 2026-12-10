@@ -139,17 +139,29 @@ fn main() -> glib::ExitCode {
             cli,
             handle: rt.handle().clone(),
             cmd_tx: cmd_tx.clone(),
-            ui_cmd_tx,
+            ui_cmd_tx: ui_cmd_tx.clone(),
             notice_tx: notice_tx.clone(),
             config_path: config_path(),
             autostart_dir: home_dir().join(".config/autostart"),
         };
-        let built_ui = ui::Ui::new(app, &cfg.borrow(), Some(settings_env), cmd_tx.clone());
+        let built_ui = ui::Ui::new(
+            app,
+            &cfg.borrow(),
+            Some(settings_env),
+            cmd_tx.clone(),
+            ui_cmd_tx,
+        );
         *ui_for_activate.borrow_mut() = Some(built_ui);
 
         // Initial render from cached store so the window isn't blank on launch.
         if let Some(u) = ui_for_activate.borrow_mut().as_mut() {
-            u.sync(&store.borrow(), chrono::Utc::now(), &cfg.borrow());
+            let c_ref = cfg.borrow();
+            u.sync(&store.borrow(), chrono::Utc::now(), &c_ref);
+            if let Some(sel) = c_ref.providers.selected.as_deref() {
+                if c_ref.providers.enabled.iter().any(|p| p == sel) {
+                    u.select_tab(sel);
+                }
+            }
         }
 
         let (tray_tx, tray_rx) = std::sync::mpsc::channel::<TrayCmd>();
@@ -160,9 +172,11 @@ fn main() -> glib::ExitCode {
             rt.spawn(async move {
                 let service = TrayService {
                     cmd_tx: tray_tx,
-                    tightest_provider: None,
+                    active_provider: None,
+                    selected_provider: None,
                     left: None,
-                    used_of_tightest: None,
+                    used: None,
+                    tooltip_desc: "No live quota data".into(),
                     summaries: Vec::new(),
                 };
                 match service.spawn().await {
@@ -170,9 +184,11 @@ fn main() -> glib::ExitCode {
                         while let Some(st) = tray_upd_rx.recv().await {
                             let _ = handle
                                 .update(move |s: &mut TrayService| {
-                                    s.tightest_provider = st.tightest_provider;
+                                    s.active_provider = st.active_provider;
+                                    s.selected_provider = st.selected_provider;
                                     s.left = st.left;
-                                    s.used_of_tightest = st.used_of_tightest;
+                                    s.used = st.used;
+                                    s.tooltip_desc = st.tooltip_desc;
                                     s.summaries = st.summaries;
                                 })
                                 .await;
@@ -226,26 +242,60 @@ fn build_tray_state(store: &Store, cfg: &config::Config, now: chrono::DateTime<c
     let mut summaries = Vec::new();
     for p in &cfg.providers.enabled {
         let name = providers::display_name(p);
+        let pref = cfg.providers.tray_window.get(p).map(String::as_str);
         if let Some(snap) = store.providers.get(p) {
-            if let Some((l, u)) = snap.tightest() {
+            if let Some((l, u)) = snap.window_metric(pref) {
                 if best.is_none() || l < best.as_ref().unwrap().1 {
                     best = Some((p.clone(), l, u));
                 }
-                summaries.push((name, format!("{l}% left")));
+                summaries.push((p.clone(), name, format!("{l}% left")));
             } else if snap.status(now, max_age) == EntryStatus::Errored {
-                summaries.push((name, "unavailable".to_string()));
+                summaries.push((p.clone(), name, "unavailable".to_string()));
             } else {
-                summaries.push((name, "—".to_string()));
+                summaries.push((p.clone(), name, "—".to_string()));
             }
         } else {
-            summaries.push((name, "pending".to_string()));
+            summaries.push((p.clone(), name, "pending".to_string()));
         }
     }
-    TrayState {
-        tightest_provider: best.as_ref().map(|b| b.0.clone()),
-        left: best.as_ref().map(|b| b.1),
-        used_of_tightest: best.as_ref().map(|b| b.2),
-        summaries,
+
+    let selected_provider = cfg
+        .providers
+        .selected
+        .as_ref()
+        .filter(|sel| cfg.providers.enabled.iter().any(|p| p == *sel))
+        .cloned();
+
+    if let Some(sel) = &selected_provider {
+        let pref = cfg.providers.tray_window.get(sel).map(String::as_str);
+        let metric = store.providers.get(sel).and_then(|s| s.window_metric(pref));
+        let name = providers::display_name(sel);
+        let tooltip_desc = match (metric, pref.filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("auto"))) {
+            (Some((l, _)), Some(w)) => format!("{name} ({w}): {l}% left"),
+            (Some((l, _)), None) => format!("{name}: {l}% left"),
+            (None, _) => format!("{name}: no live quota"),
+        };
+        TrayState {
+            active_provider: Some(sel.clone()),
+            selected_provider,
+            left: metric.map(|m| m.0),
+            used: metric.map(|m| m.1),
+            tooltip_desc,
+            summaries,
+        }
+    } else {
+        let tooltip_desc = match best.as_ref() {
+            Some((p, l, _)) => format!("Tightest ({}): {l}% left", providers::display_name(p)),
+            None => "No live quota data".to_string(),
+        };
+        TrayState {
+            active_provider: best.as_ref().map(|b| b.0.clone()),
+            selected_provider: None,
+            left: best.as_ref().map(|b| b.1),
+            used: best.as_ref().map(|b| b.2),
+            tooltip_desc,
+            summaries,
+        }
     }
 }
 
@@ -302,11 +352,64 @@ fn show_and_drain(ctx: DrainCtx) {
             match ui_cmd_rx.try_recv() {
                 Ok(UiCmd::ToggleProvider { provider, enabled }) => {
                     batch = true;
+                    if !enabled {
+                        let mut c_ref = cfg.borrow_mut();
+                        if c_ref.providers.selected.as_deref() == Some(&provider) {
+                            c_ref.providers.selected = None;
+                            if !fake {
+                                let _ = c_ref.save(&config_path());
+                            }
+                        }
+                    }
                     if let Some(u) = ui.borrow_mut().as_mut() {
                         if enabled {
                             u.ensure_page(&provider);
                         } else {
                             u.remove_page(&provider);
+                        }
+                    }
+                }
+                Ok(UiCmd::SelectTab { tab }) => {
+                    let mut changed = false;
+                    {
+                        let mut c_ref = cfg.borrow_mut();
+                        let next = if tab == "overview" {
+                            Some(None)
+                        } else if tab == "settings" {
+                            None
+                        } else {
+                            Some(Some(tab))
+                        };
+                        if let Some(next_sel) = next {
+                            if c_ref.providers.selected != next_sel {
+                                c_ref.providers.selected = next_sel;
+                                if !fake {
+                                    if let Err(e) = c_ref.save(&config_path()) {
+                                        tracing::warn!(error = %e, "config save failed");
+                                    }
+                                }
+                                changed = true;
+                            }
+                        }
+                    }
+                    if changed {
+                        batch = true;
+                    }
+                }
+                Ok(UiCmd::SetTrayWindow { provider, window }) => {
+                    batch = true;
+                    let mut c_ref = cfg.borrow_mut();
+                    match window.as_deref().map(str::trim) {
+                        Some(w) if !w.is_empty() && !w.eq_ignore_ascii_case("auto") => {
+                            c_ref.providers.tray_window.insert(provider, w.to_string());
+                        }
+                        _ => {
+                            c_ref.providers.tray_window.remove(&provider);
+                        }
+                    }
+                    if !fake {
+                        if let Err(e) = c_ref.save(&config_path()) {
+                            tracing::warn!(error = %e, "config save failed");
                         }
                     }
                 }
@@ -318,6 +421,21 @@ fn show_and_drain(ctx: DrainCtx) {
                 Ok(TrayCmd::Toggle) => {
                     if let Some(u) = ui.borrow().as_ref() {
                         u.toggle();
+                    }
+                }
+                Ok(TrayCmd::SelectProvider(sel)) => {
+                    batch = true;
+                    {
+                        let mut c_ref = cfg.borrow_mut();
+                        c_ref.providers.selected = sel.clone();
+                        if !fake {
+                            if let Err(e) = c_ref.save(&config_path()) {
+                                tracing::warn!(error = %e, "config save failed");
+                            }
+                        }
+                    }
+                    if let Some(u) = ui.borrow().as_ref() {
+                        u.select_tab(sel.as_deref().unwrap_or("overview"));
                     }
                 }
                 Ok(TrayCmd::RefreshAll) => {
@@ -442,8 +560,8 @@ fn schedule_screenshot_capture(
             let idx = cur - 1;
             if idx < tabs.len() {
                 let win = &u.window;
-                let w = win.width().max(356) as f64;
-                let h = win.height().max(660) as f64;
+                let w = win.width().max(368) as f64;
+                let h = win.height().max(300) as f64;
                 let paintable = gtk::WidgetPaintable::new(Some(win.upcast_ref::<gtk::Widget>()));
                 let snapshot = gtk::Snapshot::new();
                 paintable.snapshot(&snapshot, w, h);
@@ -466,4 +584,45 @@ fn schedule_screenshot_capture(
         app.quit();
         glib::ControlFlow::Break
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn build_tray_state_follows_selected_provider_and_preferred_window() {
+        let mut store = Store::default();
+        let ag = models::parse_usage(include_str!("../samples/antigravity.json")).unwrap();
+        let zai_entries =
+            zai::parse_quota_response(include_str!("../samples/zai-quota-live.json")).unwrap();
+        store.apply_usage("antigravity", &Ok(ag));
+        store.apply_usage("zai", &Ok(zai_entries));
+
+        let mut cfg = config::Config::default();
+        cfg.providers.enabled = vec!["antigravity".into(), "zai".into()];
+        let now = chrono::Utc::now();
+
+        // Overview (`selected = None`): tightest is antigravity Gemini weekly (94%) vs zai 5-hour (96%).
+        let overview = build_tray_state(&store, &cfg, now);
+        assert_eq!(overview.active_provider.as_deref(), Some("antigravity"));
+        assert_eq!(overview.selected_provider, None);
+        assert_eq!(overview.left, Some(94));
+
+        // Selecting zai locks badge & percentage to zai (96%) even though antigravity is tighter.
+        cfg.providers.selected = Some("zai".into());
+        let zai_sel = build_tray_state(&store, &cfg, now);
+        assert_eq!(zai_sel.active_provider.as_deref(), Some("zai"));
+        assert_eq!(zai_sel.selected_provider.as_deref(), Some("zai"));
+        assert_eq!(zai_sel.left, Some(96));
+
+        // Selecting a specific window on antigravity updates its top-bar metric (Gemini 5-hour = 97%).
+        cfg.providers.selected = Some("antigravity".into());
+        cfg.providers
+            .tray_window
+            .insert("antigravity".into(), "Gemini 5-hour".into());
+        let ag_5h = build_tray_state(&store, &cfg, now);
+        assert_eq!(ag_5h.active_provider.as_deref(), Some("antigravity"));
+        assert_eq!(ag_5h.left, Some(97));
+    }
 }
