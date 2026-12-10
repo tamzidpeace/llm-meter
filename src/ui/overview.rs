@@ -1,6 +1,7 @@
 //! Overview page: compact 30-day spend & tokens summary plus clickable
 //! provider rows (vector logo · name · dot · "% left" · sleek bar · 30d stats).
 
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use gtk4 as gtk;
@@ -32,6 +33,9 @@ impl OverviewPage {
 
         let root = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Never)
+            .vscrollbar_policy(gtk::PolicyType::Automatic)
+            .propagate_natural_height(true)
+            .max_content_height(crate::ui::window::responsive_max_body_height())
             .vexpand(true)
             .child(&list)
             .build();
@@ -51,6 +55,7 @@ impl OverviewPage {
         &self,
         store: &Store,
         enabled: &[String],
+        tray_windows: &BTreeMap<String, String>,
         now: chrono::DateTime<chrono::Utc>,
         warn: f64,
         critical: f64,
@@ -144,6 +149,8 @@ impl OverviewPage {
                     &owned_empty
                 }
             };
+            let pref = tray_windows.get(provider).map(String::as_str);
+            let metric = snap.window_metric(pref);
             let inner = gtk::Box::builder()
                 .orientation(gtk::Orientation::Vertical)
                 .spacing(4)
@@ -160,10 +167,10 @@ impl OverviewPage {
             top.append(&name);
 
             let status = snap.status(now, max_age_secs);
-            let dot_class = match (status, snap.tightest_left()) {
+            let dot_class = match (status, metric) {
                 (EntryStatus::Errored, _) => "status-dot-error",
                 (EntryStatus::Stale, _) => "status-dot-stale",
-                (EntryStatus::Fresh, Some(left)) => {
+                (EntryStatus::Fresh, Some((left, _))) => {
                     match status_color(f64::from(100 - left), warn, critical) {
                         Status::Ok => "status-dot-ok",
                         Status::Warn => "status-dot-warn",
@@ -186,8 +193,8 @@ impl OverviewPage {
                 .halign(gtk::Align::End)
                 .hexpand(true)
                 .build();
-            match snap.tightest_left() {
-                Some(left) => {
+            match metric {
+                Some((left, _)) => {
                     right.add_css_class("quota-title");
                     right.set_label(&format!("{left}% left"));
                 }
@@ -202,7 +209,7 @@ impl OverviewPage {
             top.append(&right);
             inner.append(&top);
 
-            if let Some((left, used)) = snap.tightest() {
+            if let Some((left, used)) = metric {
                 let fill_rgb = match status_color(used, warn, critical) {
                     Status::Ok => accent_rgb(provider),
                     Status::Warn => status_rgba(Status::Warn),

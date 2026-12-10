@@ -123,6 +123,46 @@ impl ProviderSnapshot {
     pub fn tightest_left(&self) -> Option<u8> {
         self.tightest().map(|(left, _)| left)
     }
+
+    /// Unique rate-window labels across non-errored entries, preserving order.
+    pub fn available_window_labels(&self) -> Vec<String> {
+        let mut labels = Vec::new();
+        for entry in &self.entries {
+            if entry.has_error() {
+                continue;
+            }
+            for (label, _) in entry.display_windows() {
+                if !labels.iter().any(|l: &String| l.eq_ignore_ascii_case(&label)) {
+                    labels.push(label);
+                }
+            }
+        }
+        labels
+    }
+
+    /// Look up `(left%, used%)` for a preferred window label (case-insensitive),
+    /// falling back to `self.tightest()` when `preferred_label` is absent, `"auto"`,
+    /// or not present in current entries. Returns `None` if errored or empty.
+    pub fn window_metric(&self, preferred_label: Option<&str>) -> Option<(u8, f64)> {
+        if self.usage_error.is_some() {
+            return None;
+        }
+        if let Some(pref) = preferred_label.map(str::trim) {
+            if !pref.is_empty() && !pref.eq_ignore_ascii_case("auto") {
+                for entry in &self.entries {
+                    if entry.has_error() {
+                        continue;
+                    }
+                    for (label, w) in entry.display_windows() {
+                        if label.eq_ignore_ascii_case(pref) {
+                            return Some((remaining_percent(w), w.used_percent));
+                        }
+                    }
+                }
+            }
+        }
+        self.tightest()
+    }
 }
 
 #[derive(Debug, Default)]
@@ -333,5 +373,37 @@ mod tests {
         std::fs::write(&path, r#"{"version":99,"providers":{}}"#).unwrap();
         assert!(Store::load_cache(&path).providers.is_empty());
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn window_metric_and_available_labels_for_antigravity_and_zai() {
+        let mut store = Store::default();
+        store.apply_usage("antigravity", &Ok(parse_usage(AG).unwrap()));
+        let ag = store.providers.get("antigravity").unwrap();
+
+        assert_eq!(
+            ag.available_window_labels(),
+            vec![
+                "Gemini 5-hour",
+                "Gemini weekly",
+                "Claude/GPT 5-hour",
+                "Claude/GPT weekly"
+            ]
+        );
+        assert_eq!(ag.window_metric(Some("Gemini 5-hour")).map(|x| x.0), Some(97));
+        assert_eq!(ag.window_metric(Some("gemini weekly")).map(|x| x.0), Some(94));
+        assert_eq!(ag.window_metric(Some("Claude/GPT 5-hour")).map(|x| x.0), Some(100));
+        assert_eq!(ag.window_metric(None).map(|x| x.0), Some(94));
+        assert_eq!(ag.window_metric(Some("auto")).map(|x| x.0), Some(94));
+        assert_eq!(ag.window_metric(Some("nonexistent")).map(|x| x.0), Some(94));
+
+        let zai_entries =
+            crate::zai::parse_quota_response(include_str!("../samples/zai-quota-live.json"))
+                .unwrap();
+        store.apply_usage("zai", &Ok(zai_entries));
+        let zai = store.providers.get("zai").unwrap();
+        assert_eq!(zai.available_window_labels(), vec!["5-hour", "MCP"]);
+        assert_eq!(zai.window_metric(Some("5-hour")).map(|x| x.0), Some(96));
+        assert_eq!(zai.window_metric(Some("MCP")).map(|x| x.0), Some(0));
     }
 }

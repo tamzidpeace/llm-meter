@@ -3,6 +3,7 @@
 //! API keys must NEVER live here (design anti-goal) — they are stored only in
 //! the codexbar CLI's own config via `codexbar config set-api-key`.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -29,6 +30,10 @@ pub struct GeneralCfg {
 #[serde(default)]
 pub struct ProvidersCfg {
     pub enabled: Vec<String>,
+    /// Explicitly selected provider for the top-bar badge (`None` = Overview/tightest).
+    pub selected: Option<String>,
+    /// Preferred rate-window label per provider for the top-bar badge (`"auto"` / absent = tightest).
+    pub tray_window: BTreeMap<String, String>,
 }
 
 impl Default for GeneralCfg {
@@ -53,6 +58,8 @@ impl Default for ProvidersCfg {
                 "claude".into(),
                 "gemini".into(),
             ],
+            selected: None,
+            tray_window: BTreeMap::new(),
         }
     }
 }
@@ -167,5 +174,26 @@ mod tests {
             cfg.providers.enabled,
             ["antigravity", "zai", "claude", "gemini"]
         );
+        assert_eq!(cfg.providers.selected, None);
+        assert!(cfg.providers.tray_window.is_empty());
+    }
+
+    #[test]
+    fn roundtrip_preserves_selection_and_tray_windows() {
+        let path = tmpfile("selection");
+        let mut cfg = Config::default();
+        cfg.providers.selected = Some("zai".into());
+        cfg.providers
+            .tray_window
+            .insert("antigravity".into(), "Gemini 5-hour".into());
+        cfg.save(&path).expect("save");
+        let loaded = Config::load(&path);
+        assert_eq!(loaded, cfg);
+        assert_eq!(loaded.providers.selected.as_deref(), Some("zai"));
+        assert_eq!(
+            loaded.providers.tray_window.get("antigravity").map(String::as_str),
+            Some("Gemini 5-hour")
+        );
+        let _ = std::fs::remove_file(&path);
     }
 }

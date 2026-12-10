@@ -17,6 +17,8 @@ use crate::providers::CURATED_PROVIDERS;
 #[derive(Debug, Clone)]
 pub enum UiCmd {
     ToggleProvider { provider: String, enabled: bool },
+    SelectTab { tab: String },
+    SetTrayWindow { provider: String, window: Option<String> },
 }
 
 /// Exact desktop-entry text for autostart.
@@ -79,6 +81,7 @@ impl SettingsPage {
 
 pub fn build_settings_page(env: SettingsEnv) -> SettingsPage {
     let page = adw::PreferencesPage::new();
+    page.set_size_request(-1, crate::ui::window::responsive_max_body_height().min(540));
 
     // --- Providers (Core + Popular, live toggle) ---
     let providers_group = adw::PreferencesGroup::new();

@@ -16,8 +16,10 @@ Powered by a **hybrid engine**:
 
 ## Highlights (`v0.2.0-beta.4` Beta)
 
-- **Top-Bar Panel Indicator (`[Logo] 85%`)** — Displays the tightest active provider's vector logo + status dot and crisp `XAyatanaLabel` percentage (`85%`) in the GNOME top bar via StatusNotifierItem.
-- **Borderless Overlay Popover** — Compact `356×660` undecorated overlay with icon-above-label tabs (`Overview` + enabled providers with colored accent underlines), crossfade transitions, outside-focus auto-dismiss, and pinned `Refresh` / `Settings…` / `Quit` footer rows.
+- **Top-Bar Panel Indicator (`[Logo] 85%`)** — Displays the active provider's vector logo + status dot and crisp `XAyatanaLabel` percentage (`85%`) in the GNOME top bar via StatusNotifierItem. Switching tabs (or clicking a provider in the top-bar menu) immediately updates the top-bar icon and percentage to match; `Overview` shows the tightest quota across enabled providers.
+- **Per-Provider Top Bar Metric Selector** — Pick **Auto** (tightest) or lock the top-bar readout to a specific quota window per provider (e.g., `5-hour`, `weekly`, `MCP`) right from each provider's **TOP BAR METRIC** selector; saved in `~/.config/llm-watch/config.toml`.
+- **Movable, Responsive Overlay Popover** — Borderless dark overlay (`368px` wide) with a top drag grip (`gtk::WindowHandle`) so you can drag-move it smoothly on Wayland/X11, content-adaptive height with vertical scrolling, outside-focus auto-dismiss, and pinned `Refresh` / `Settings…` / `Quit` footer rows.
+- **Wrapped 3–4 Column Tab Grid** — Icon-above-label tabs (`Overview` + enabled providers with colored accent underlines) wrap cleanly into rows of 3–4 columns instead of horizontal scrolling.
 - **Cairo Vector Logos** — Custom crisp vector icons for all 9 curated providers plus `Overview` and `Settings`.
 - **Token & AI Cost Radar** — 30-Day Overview (`Est. Spend` + `Tokens`), clickable provider cards, `Today` / `30d` / `30d tokens` / `Requests` grid, interactive 24h hourly & 30d daily bar charts with hover readouts, rolling `Recent windows`, per-model breakdowns, and `Projects · 30d`.
 - **Pace-Marker Quota Bars** — Thin `6px` rounded progress bars with vertical expected-pace ticks and reserve/pace captions (`"40% in reserve · Lasts until reset"`).
@@ -63,7 +65,8 @@ llm-watch --tray       # Start silently in the top bar (ideal for login autostar
 llm-watch --fake-data  # Preview UI using bundled fixtures (no CLI/network needed)
 ```
 
-- **Toggle overlay:** Middle-click or double-click the top-bar icon, or select **Open / Hide Overlay** from its menu (`left-click` opens the menu on Ubuntu AppIndicator).
+- **Toggle & move overlay:** Middle-click or double-click the top-bar icon, or select **Open / Hide Overlay** from its menu (`left-click` opens the menu on Ubuntu AppIndicator). Drag the top grip bar to move the overlay window.
+- **Switch top-bar provider & window:** Click any tab in the overlay (or pick **Overview (Tightest)** / a provider directly from the top-bar menu), then choose `Auto` or a specific quota window under **TOP BAR METRIC** in that provider's detail view.
 - **Keyboard shortcuts:** `Esc` hide overlay · `Ctrl+R` refresh all · `Ctrl+,` Settings · `Ctrl+Q` quit.
 
 ## Curated Providers

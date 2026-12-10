@@ -26,19 +26,31 @@ pub struct ProviderPage {
     status: gtk::Label,
     account_hdr: gtk::Label,
     body: gtk::Box,
+    on_select_tray_window: Rc<dyn Fn(&str, Option<String>)>,
 }
 
 impl ProviderPage {
+    #[allow(dead_code)]
     pub fn new(provider: &str) -> Self {
-        Self::build(provider)
+        Self::with_tray_window(provider, Rc::new(|_, _| {}))
+    }
+
+    pub fn with_tray_window(
+        provider: &str,
+        on_select_tray_window: Rc<dyn Fn(&str, Option<String>)>,
+    ) -> Self {
+        Self::build(provider, on_select_tray_window)
     }
 
     #[allow(dead_code)]
     pub fn with_refresh(provider: &str, _on_refresh: Rc<dyn Fn(&str)>) -> Self {
-        Self::build(provider)
+        Self::new(provider)
     }
 
-    fn build(provider: &str) -> Self {
+    fn build(
+        provider: &str,
+        on_select_tray_window: Rc<dyn Fn(&str, Option<String>)>,
+    ) -> Self {
         let content = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .spacing(6)
@@ -89,6 +101,9 @@ impl ProviderPage {
 
         let root = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Never)
+            .vscrollbar_policy(gtk::PolicyType::Automatic)
+            .propagate_natural_height(true)
+            .max_content_height(crate::ui::window::responsive_max_body_height())
             .vexpand(true)
             .child(&content)
             .build();
@@ -100,6 +115,7 @@ impl ProviderPage {
             status,
             account_hdr,
             body,
+            on_select_tray_window,
         }
     }
 
@@ -114,6 +130,7 @@ impl ProviderPage {
     pub fn apply(
         &self,
         snap: &ProviderSnapshot,
+        selected_tray_window: Option<&str>,
         now: chrono::DateTime<chrono::Utc>,
         warn: f64,
         critical: f64,
@@ -216,6 +233,13 @@ impl ProviderPage {
             }
         }
 
+        let labels = snap.available_window_labels();
+        if !labels.is_empty() {
+            self.body.append(&hairline());
+            self.body
+                .append(&self.tray_metric_selector_section(&labels, selected_tray_window));
+        }
+
         // CLI-reported error entries render explicit error cards.
         for entry in snap.entries.iter().filter(|e| e.has_error()) {
             let msg = entry
@@ -273,6 +297,66 @@ impl ProviderPage {
             self.body.append(&hairline());
             self.body.append(&dash);
         }
+    }
+
+    fn tray_metric_selector_section(
+        &self,
+        labels: &[String],
+        selected: Option<&str>,
+    ) -> gtk::Widget {
+        let box_ = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(4)
+            .margin_top(2)
+            .margin_bottom(2)
+            .build();
+
+        let hdr = gtk::Label::builder()
+            .label("TOP BAR METRIC")
+            .halign(gtk::Align::Start)
+            .build();
+        hdr.add_css_class("section-caps");
+        box_.append(&hdr);
+
+        let flow = gtk::FlowBox::builder()
+            .homogeneous(false)
+            .selection_mode(gtk::SelectionMode::None)
+            .max_children_per_line(6)
+            .column_spacing(4)
+            .row_spacing(4)
+            .activate_on_single_click(false)
+            .build();
+
+        let active_matches_label = selected
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("auto"))
+            .is_some_and(|sel| labels.iter().any(|l| l.eq_ignore_ascii_case(sel)));
+
+        let add_pill = |label_text: &str, active: bool, target: Option<String>| {
+            let btn = gtk::Button::builder().label(label_text).build();
+            btn.add_css_class("flat");
+            btn.add_css_class("metric-pill");
+            if active {
+                btn.add_css_class("metric-pill-active");
+            }
+            let cb = Rc::clone(&self.on_select_tray_window);
+            let prov = self.provider.clone();
+            btn.connect_clicked(move |_| {
+                cb(&prov, target.clone());
+            });
+            flow.insert(&btn, -1);
+        };
+
+        add_pill("Auto", !active_matches_label, None);
+        for lbl in labels {
+            let is_active = selected
+                .map(str::trim)
+                .is_some_and(|sel| lbl.eq_ignore_ascii_case(sel));
+            add_pill(lbl, is_active, Some(lbl.clone()));
+        }
+
+        box_.append(&flow);
+        box_.upcast()
     }
 
     fn quota_details_section(&self, details: &[crate::models::QuotaDetail]) -> gtk::Widget {
@@ -590,19 +674,39 @@ mod tests {
     }
 
     #[test]
-    fn error_entry_renders_card_not_blank() {
+    fn error_entry_and_tray_metric_pills_render() {
         gtk_once();
-        let page = ProviderPage::new("claude");
-        let mut snap = ProviderSnapshot::new("claude");
-        snap.entries = crate::models::parse_usage(include_str!("../../samples/claude.json")).unwrap();
-        snap.updated_at = Some(chrono::Utc::now());
-        page.apply(&snap, chrono::Utc::now(), 80.0, 95.0, 300);
+        let claude_page = ProviderPage::new("claude");
+        let mut claude_snap = ProviderSnapshot::new("claude");
+        claude_snap.entries =
+            crate::models::parse_usage(include_str!("../../samples/claude.json")).unwrap();
+        claude_snap.updated_at = Some(chrono::Utc::now());
+        claude_page.apply(&claude_snap, None, chrono::Utc::now(), 80.0, 95.0, 300);
 
         let needle = "Missing Current session";
         assert!(
-            find_label(page.root().upcast_ref::<gtk::Widget>(), needle),
+            find_label(claude_page.root().upcast_ref::<gtk::Widget>(), needle),
             "error entry message '{needle}' must render somewhere in the page"
         );
+
+        let ag_page = ProviderPage::new("antigravity");
+        let mut ag_snap = ProviderSnapshot::new("antigravity");
+        ag_snap.entries =
+            crate::models::parse_usage(include_str!("../../samples/antigravity.json")).unwrap();
+        ag_snap.updated_at = Some(chrono::Utc::now());
+        ag_page.apply(
+            &ag_snap,
+            Some("Gemini 5-hour"),
+            chrono::Utc::now(),
+            80.0,
+            95.0,
+            300,
+        );
+        let root = ag_page.root().upcast_ref::<gtk::Widget>();
+        assert!(find_label(root, "TOP BAR METRIC"));
+        assert!(find_label(root, "Auto"));
+        assert!(find_label(root, "Gemini 5-hour"));
+        assert!(find_label(root, "Gemini weekly"));
     }
 
     fn find_label(widget: &gtk::Widget, needle: &str) -> bool {

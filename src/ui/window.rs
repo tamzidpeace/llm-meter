@@ -7,11 +7,23 @@ use libadwaita as adw;
 
 pub struct OverlayWindowParts {
     pub window: adw::Window,
-    pub tab_strip: gtk::Box,
+    pub tab_strip: gtk::FlowBox,
     pub stack: gtk::Stack,
     pub refresh_btn: gtk::Button,
     pub settings_btn: gtk::Button,
     pub quit_btn: gtk::Button,
+}
+
+/// Compute a responsive max height for the scrollable overlay body (~72% of the
+/// primary monitor height, clamped to 460..780 px) so content fits cleanly on
+/// laptops and tall desktops alike.
+pub fn responsive_max_body_height() -> i32 {
+    let monitor_h = gtk::gdk::Display::default()
+        .and_then(|d| d.monitors().item(0))
+        .and_then(|obj| obj.downcast::<gtk::gdk::Monitor>().ok())
+        .map(|m| m.geometry().height())
+        .unwrap_or(900);
+    ((f64::from(monitor_h) * 0.72).round() as i32).clamp(460, 780)
 }
 
 fn footer_row_button(label: &str, shortcut: &str) -> gtk::Button {
@@ -36,19 +48,43 @@ fn footer_row_button(label: &str, shortcut: &str) -> gtk::Button {
 }
 
 pub fn build(app: &adw::Application) -> OverlayWindowParts {
-    let tab_strip = gtk::Box::builder()
-        .orientation(gtk::Orientation::Horizontal)
-        .spacing(4)
+    let grip_pill = gtk::Box::builder()
+        .halign(gtk::Align::Center)
+        .valign(gtk::Align::Center)
+        .width_request(44)
+        .height_request(4)
+        .build();
+    grip_pill.add_css_class("drag-grip");
+
+    let grip_row = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .hexpand(true)
+        .height_request(18)
+        .valign(gtk::Align::Center)
+        .build();
+    grip_row.set_cursor_from_name(Some("grab"));
+    grip_row.append(&grip_pill);
+
+    let tab_strip = gtk::FlowBox::builder()
+        .homogeneous(true)
+        .selection_mode(gtk::SelectionMode::None)
+        .min_children_per_line(3)
+        .max_children_per_line(4)
+        .column_spacing(4)
+        .row_spacing(4)
+        .activate_on_single_click(false)
         .halign(gtk::Align::Fill)
         .build();
     tab_strip.add_css_class("tab-strip");
 
-    let tab_scroll = gtk::ScrolledWindow::builder()
-        .hscrollbar_policy(gtk::PolicyType::Automatic)
-        .vscrollbar_policy(gtk::PolicyType::Never)
-        .propagate_natural_height(true)
-        .child(&tab_strip)
+    let header_box = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(0)
         .build();
+    header_box.append(&grip_row);
+    header_box.append(&tab_strip);
+
+    let header_handle = gtk::WindowHandle::builder().child(&header_box).build();
 
     let top_sep = gtk::Separator::new(gtk::Orientation::Horizontal);
     top_sep.add_css_class("hairline");
@@ -56,6 +92,7 @@ pub fn build(app: &adw::Application) -> OverlayWindowParts {
     let stack = gtk::Stack::builder()
         .vexpand(true)
         .hexpand(true)
+        .vhomogeneous(false)
         .transition_type(gtk::StackTransitionType::Crossfade)
         .transition_duration(120)
         .build();
@@ -84,7 +121,7 @@ pub fn build(app: &adw::Application) -> OverlayWindowParts {
         .spacing(0)
         .build();
     shell.add_css_class("overlay-shell");
-    shell.append(&tab_scroll);
+    shell.append(&header_handle);
     shell.append(&top_sep);
     shell.append(&stack);
     shell.append(&bot_sep);
@@ -93,9 +130,9 @@ pub fn build(app: &adw::Application) -> OverlayWindowParts {
     let window = adw::Window::builder()
         .title("LLM Watch")
         .decorated(false)
-        .resizable(false)
-        .default_width(356)
-        .default_height(660)
+        .resizable(true)
+        .default_width(368)
+        .default_height(-1)
         .content(&shell)
         .build();
     window.set_application(Some(app));
