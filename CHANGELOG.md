@@ -2,6 +2,14 @@
 
 All notable changes to **LLM Watch** (formerly **LLM Meter**) are documented in this file.
 
+## [v0.2.0-beta.5] - 2026-12-10
+
+### Added
+- **Provider-Synced Top-Bar Badge & Interactive Menu**: switching tabs in the overlay (or selecting **Overview (Tightest)** / a provider directly from the top-bar AppIndicator menu) updates the top-bar logo and percentage to match; `Overview` tracks the tightest quota across enabled providers.
+- **Per-Provider Top Bar Metric Selector**: added a **TOP BAR METRIC** selector (`Auto` or any available rate window such as `5-hour`, `weekly`, `MCP`) in each provider detail view, persisted under `providers.selected` and `providers.tray_window` in `~/.config/llm-watch/config.toml`.
+- **Movable Wayland/X11 Overlay**: added a top drag grip (`gtk::WindowHandle`) and guarded `connect_is_active_notify` against Mutter move/resize grabs so dragging does not dismiss the overlay.
+- **Wrapped 3–4 Column Tab Grid & Responsive Height**: replaced horizontal tab scrolling with a wrapping `gtk::FlowBox` (3–4 columns per row) and content-adaptive `ScrolledWindow` sizing capped proportionally to monitor height.
+
 ## [v0.2.0-beta.4] - 2026-12-09
 
 ### Added

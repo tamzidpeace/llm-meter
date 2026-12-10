@@ -1,4 +1,4 @@
-# LLM Watch (`v0.2.0-beta.4`)
+# LLM Watch (`v0.2.0-beta.5`)
 
 A native Linux GTK4 / libadwaita AI usage & cost watch modeled after macOS [CodexBar](https://github.com/steipete/CodexBar) — built for GNOME / Wayland & X11 desktops, combining a borderless CodexBar-style popover overlay with a top-bar `[Logo] 85%` panel indicator.
 
@@ -14,7 +14,7 @@ Powered by a **hybrid engine**:
 |---|---|---|
 | ![Overview](docs/screenshots/overview.png) | ![Antigravity](docs/screenshots/antigravity.png) | ![z.ai / GLM](docs/screenshots/zai.png) |
 
-## Highlights (`v0.2.0-beta.4` Beta)
+## Highlights (`v0.2.0-beta.5` Beta)
 
 - **Top-Bar Panel Indicator (`[Logo] 85%`)** — Displays the active provider's vector logo + status dot and crisp `XAyatanaLabel` percentage (`85%`) in the GNOME top bar via StatusNotifierItem. Switching tabs (or clicking a provider in the top-bar menu) immediately updates the top-bar icon and percentage to match; `Overview` shows the tightest quota across enabled providers.
 - **Per-Provider Top Bar Metric Selector** — Pick **Auto** (tightest) or lock the top-bar readout to a specific quota window per provider (e.g., `5-hour`, `weekly`, `MCP`) right from each provider's **TOP BAR METRIC** selector; saved in `~/.config/llm-watch/config.toml`.
@@ -29,15 +29,15 @@ Powered by a **hybrid engine**:
 
 ### Option A: Pre-built Linux x86\_64 Binary (Recommended)
 
-Download the latest beta tarball from [GitHub Releases](https://github.com/tamzidpeace/llm-watch/releases/tag/v0.2.0-beta.4):
+Download the latest beta tarball from [GitHub Releases](https://github.com/tamzidpeace/llm-watch/releases/tag/v0.2.0-beta.5):
 
 ```bash
-curl -LO https://github.com/tamzidpeace/llm-watch/releases/download/v0.2.0-beta.4/llm-watch-v0.2.0-beta.4-linux-x86_64.tar.gz
-curl -LO https://github.com/tamzidpeace/llm-watch/releases/download/v0.2.0-beta.4/SHA256SUMS.txt
+curl -LO https://github.com/tamzidpeace/llm-watch/releases/download/v0.2.0-beta.5/llm-watch-v0.2.0-beta.5-linux-x86_64.tar.gz
+curl -LO https://github.com/tamzidpeace/llm-watch/releases/download/v0.2.0-beta.5/SHA256SUMS.txt
 sha256sum -c SHA256SUMS.txt
 
-tar -xzf llm-watch-v0.2.0-beta.4-linux-x86_64.tar.gz
-cd llm-watch-v0.2.0-beta.4-linux-x86_64
+tar -xzf llm-watch-v0.2.0-beta.5-linux-x86_64.tar.gz
+cd llm-watch-v0.2.0-beta.5-linux-x86_64
 ./install.sh
 ```
 
@@ -84,7 +84,7 @@ Detailed per-provider setup and metrics live in [docs/PROVIDERS.md](docs/PROVIDE
 - [Providers Guide](docs/PROVIDERS.md) — Core & popular provider setup, native vs CLI engine, available charts
 - [Configuration Reference](docs/CONFIGURATION.md) — `config.toml`, `secrets.toml` (`0600`), cache, CLI flags, shortcuts
 - [Troubleshooting](docs/TROUBLESHOOTING.md) — AppIndicator icon/label checks, Wayland behavior, `codexbar diagnose`
-- [Changelog](CHANGELOG.md) — Release history (`v0.2.0-beta.4`, `v0.2.0-beta.3`, `v0.2.0-beta.2`, `v0.2.0-beta.1`, `v0.1.0`)
+- [Changelog](CHANGELOG.md) — Release history (`v0.2.0-beta.5`, `v0.2.0-beta.4`, `v0.2.0-beta.3`, `v0.2.0-beta.2`, `v0.2.0-beta.1`, `v0.1.0`)
 - [Architecture & CodexBar Deep Dive](REPORT.md)
 
 ## Development
